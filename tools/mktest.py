@@ -58,6 +58,7 @@ SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (lin
 SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
 POLISH = os.environ.get("POLISH", "build/polish")   # the periodic polish ('' : none)
 SKIPS = 5               # the polish: the start points it serves at once (0 .. the most skipped)
+PMASK = 0               # its perceptual weighting: the envelope's floor, dB under its peak (0: off)
 PSHELF = 0              # its extra weight above 3.4 kHz
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
@@ -172,7 +173,7 @@ def polished(base, data):
                         y += Z * cmath.exp(1j * om * tau) * (cmath.exp(1j * (om - Om) * Pl) - 1) / (1j * (om - Om))
             y /= Pl
             lines.append(f"{y.real:.9g} {y.imag:.9g}")
-    r = subprocess.run([POLISH, "20000", str(PSHELF)], input="\n".join(lines) + "\n", capture_output=True,
+    r = subprocess.run([POLISH, "20000", str(PSHELF), str(PMASK)], input="\n".join(lines) + "\n", capture_output=True,
                        text=True, check=True)
     sys.stderr.write(r.stderr)
     bits = [int(ch) for ch in r.stdout.strip()]

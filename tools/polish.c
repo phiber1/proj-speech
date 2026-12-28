@@ -11,7 +11,14 @@
  * low-pass; SHELF times more above 3.4 kHz), is summed, over all of them;
  * single bits are flipped, and neighbors swapped, while that lowers it.
  *
- *   polish TOP SHELF < period.txt > bits
+ *   polish TOP SHELF [MASK] < period.txt > bits
+ *
+ * MASK (dB, default 0: off): perceptual weighting, as speech codecs do:
+ * each harmonic's error weighed besides by the inverse of the vowel's
+ * spectral envelope there (its harmonics' power, smoothed over 400 Hz, at
+ * least MASK dB under its peak; above the voice's band, that floor): the
+ * error hides under the formants, where the vowel masks it, not spread
+ * flat (on a dark vowel, nothing masks it above 4 kHz: a buzz).
  *
  * period.txt: n; n lines "d fixed bit"; L; then for each loop "s P K" and
  * K lines "re im" (its target's harmonics 1..K, at the speaker's scale).
@@ -37,6 +44,7 @@ typedef struct {
 int main(int argc, char **argv)
 {
     double top = argc > 1 ? atof(argv[1]) : 20000, shelf = argc > 2 ? atof(argv[2]) : 0;
+    double mask = argc > 3 ? atof(argv[3]) : 0;
     int n, L;
     if (scanf("%d", &n) != 1) return 2;
     int *d = malloc(n * sizeof *d), *fix = malloc(n * sizeof *fix), *b = malloc(n * sizeof *b);
@@ -61,6 +69,23 @@ int main(int argc, char **argv)
             double de = 1 / (1 + pow(f / 2122, 2)), lpf = 1 / (1 + pow(f / 15000, 8));
             double sh = 1 + shelf * pow(f / 3400, 8) / (1 + pow(f / 3400, 8));
             o->w[k] = de * lpf * sh;
+        }
+        if (mask > 0) {                 /* (the envelope: the target's power near each harmonic) */
+            double peak = 0, *env = calloc(o->KT + 1, sizeof *env);
+            for (int k = 1; k <= o->KT; k++) {
+                double f = k * CLOCK / o->P, acc = 0, wsum = 0;
+                for (int q = 1; q <= o->K; q++) {
+                    double g = (q * CLOCK / o->P - f) / 200;
+                    double wt = exp(-g * g);
+                    acc += wt * creal(o->X[q] * conj(o->X[q]));
+                    wsum += wt;
+                }
+                env[k] = wsum > 1e-9 ? acc / wsum : 0;
+                if (env[k] > peak) peak = env[k];
+            }
+            double floor = peak * pow(10, -mask / 10);
+            for (int k = 1; k <= o->KT; k++) o->w[k] /= (env[k] > floor ? env[k] : floor) / peak;
+            free(env);
         }
         int KT = o->KT;
         o->c = malloc((size_t)(n - o->s) * (KT + 1) * sizeof *o->c);
