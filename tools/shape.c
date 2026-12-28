@@ -4,7 +4,16 @@
  * de-emphasis, a 4th-order 15 kHz low-pass), is least, its bits written
  * at the MC-10 loop's exact times.
  *
- *   shape PATTERN [M D SCALE] < voice.f32 > bits
+ *   shape PATTERN [M D SCALE LP NBQ IDLE] < voice.f32 > bits
+ *
+ * IDLE: the bits for silence, a byte's worth (e.g. 101010): wherever the
+ * voice is exactly silent (no sample within TAPS of it), the bits are
+ * forced to it (a pattern repeating once a byte has no tone below the
+ * byte rate); the search plans the bits around it.
+ *
+ * LP, NBQ: the weighting's low-pass (Hz) and its biquads (Butterworth, 2 x
+ * NBQ poles): the band the error is counted in (default 22 kHz, 4: past
+ * hearing, so that no idle pattern leaves a tone there).
  *
  * PATTERN: the cycles from each bit's write to the next's, a byte's worth
  * (e.g. 4,4,4,4,4,4,4,30: the playback loop's).  The voice is interpolated
@@ -22,18 +31,20 @@
 #define CLOCK 894886.25
 #define FS 6000.0
 #define MAXM 256
-#define NS 5
+#define MAXQ 6
+#define NS (1 + 2 * MAXQ)
 #define TAPS 16
 
 typedef struct { double z[NS]; double cost; unsigned long long hist; } path;
 
-static double de_a, bq[2][5];
+static double de_a, bq[MAXQ][5];
+static int nbq;
 
 static double weigh(double *z, double e)
 {
     z[0] += de_a * (e - z[0]);
     double u = z[0];
-    for (int q = 0; q < 2; q++) {
+    for (int q = 0; q < nbq; q++) {
         double *b = bq[q], *w = z + 1 + 2 * q;
         double y = b[0] * u + w[0];
         w[0] = b[1] * u - b[3] * y + w[1];
@@ -73,10 +84,15 @@ int main(int argc, char **argv)
     double scale = argc > 4 ? atof(argv[4]) : 0.9;
     if (M > MAXM) M = MAXM;
     if (D > 63) D = 63;
+    double lp = argc > 5 ? atof(argv[5]) : 15000;
+    nbq = argc > 6 ? atoi(argv[6]) : 2;
+    const char *idle = argc > 7 ? argv[7] : NULL;
+    if (nbq < 1) nbq = 1;
+    if (nbq > MAXQ) nbq = MAXQ;
     de_a = 1 - exp(-2 * M_PI * 2122 / CLOCK);
-    double K = tan(M_PI * 15000 / CLOCK);
-    for (int q = 0; q < 2; q++) {
-        double Q = 1 / (2 * cos(M_PI * (2 * q + 1) / 8)), n = 1 / (1 + K / Q + K * K);
+    double K = tan(M_PI * lp / CLOCK);
+    for (int q = 0; q < nbq; q++) {
+        double Q = 1 / (2 * cos(M_PI * (2 * q + 1) / (4 * nbq))), n = 1 / (1 + K / Q + K * K);
         bq[q][0] = K * K * n; bq[q][1] = 2 * bq[q][0]; bq[q][2] = bq[q][0];
         bq[q][3] = 2 * (K * K - 1) * n; bq[q][4] = (1 - K / Q + K * K) * n;
     }
@@ -88,6 +104,15 @@ int main(int argc, char **argv)
         in[nin++] = x;
     }
     long cycles = (long)(nin * CLOCK / FS);
+    char *quiet = calloc(nin + 1, 1);   /* quiet[i]: no sample within TAPS of sample i */
+    for (long i = 0, last = -1000000; i < nin; i++) {
+        if (in[i] != 0) last = i;
+        quiet[i] = i - last > TAPS;
+    }
+    for (long i = nin - 1, next = 1000000; i >= 0; i--) {
+        if (in[i] != 0) next = i;
+        if (next - i <= TAPS) quiet[i] = 0;
+    }
     double *tgt = malloc(cycles * sizeof *tgt);
     for (long c = 0; c < cycles; c++) tgt[c] = voice(c * FS / CLOCK) * scale;
     static path p[MAXM], cnd[2 * MAXM];
@@ -96,9 +121,14 @@ int main(int argc, char **argv)
     long t = 0, cyc = 0;
     for (long k = 0; cyc < cycles; k++) {
         int hold = pat[k % npat];
-        int nc = 0;
+        int nc = 0, force = -1;
+        if (idle) {
+            long si = (long)(cyc * FS / CLOCK);
+            if (si < nin && quiet[si]) force = idle[k % npat] == '1';
+        }
         for (int i = 0; i < np; i++)
             for (int b = 0; b < 2; b++) {
+                if (force >= 0 && b != force) continue;
                 path *o = &cnd[nc++];
                 *o = p[i];
                 double lv = b ? 1.0 : -1.0;

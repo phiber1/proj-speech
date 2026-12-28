@@ -132,16 +132,26 @@ def edges_sd(samples, k):
     return ev
 
 
-def tv(levels_at, total):
+def tv(levels_at, total, over=4):
     """the speaker's level (a function of the cycle) through VMC10's TV path,
-    at 44.1 kHz: averaged over each quarter sample, then filtered"""
-    fs = OUT * 4
+    at 44.1 kHz: averaged over each 1/over of a sample, then filtered (over=4:
+    VMC10's; higher: closer to the analog TV, less folded back)"""
+    fs = OUT * over
     K = math.tan(math.pi * 15000 / fs)
     co = []
     for q in range(2):
         Q = 1 / (2 * math.cos(math.pi * (2 * q + 1) / 8))
         n = 1 / (1 + K / Q + K * K)
         co.append((K * K * n, 2 * K * K * n, K * K * n, 2 * (K * K - 1) * n, (1 - K / Q + K * K) * n))
+    # (over > 4: then an 8th-order 18 kHz low-pass before the 44.1 kHz
+    # output, so what's left of the bit stream above hearing (an analog TV
+    # passes it as ultrasound) doesn't fold back into the WAV)
+    K2 = math.tan(math.pi * 18000 / fs)
+    aa = []
+    for q in range(4 if over > 4 else 0):
+        Q = 1 / (2 * math.cos(math.pi * (2 * q + 1) / 16))
+        n = 1 / (1 + K2 / Q + K2 * K2)
+        aa.append([K2 * K2 * n, 2 * K2 * K2 * n, K2 * K2 * n, 2 * (K2 * K2 - 1) * n, (1 - K2 / Q + K2 * K2) * n, 0.0, 0.0])
     hpa = math.exp(-2 * math.pi * 106 / fs)
     dea = 1 - math.exp(-2 * math.pi * 2122 / fs)
     z = [0.0] * 7
@@ -158,7 +168,12 @@ def tv(levels_at, total):
             z[3 + 2 * q] = b1 * u - a1 * y + z[4 + 2 * q]
             z[4 + 2 * q] = b2 * u - a2 * y
             u = y
-        if k % 4 == 3:
+        for c in aa:
+            y = c[0] * u + c[5]
+            c[5] = c[1] * u - c[3] * y + c[6]
+            c[6] = c[2] * u - c[4] * y
+            u = y
+        if k % over == over - 1:
             out.append(u)
     return out
 

@@ -14,7 +14,7 @@ d = sys.argv[1]
 s = m.utterance()
 total = len(s) * m.CPS
 x18 = m.upsample(s, 18)
-ref = m.tv(m.held_float(x18, 18), total)
+ref = m.tv(m.held_float(x18, 18), total, int(os.environ.get('OVER', '4')))
 def bands(ref, y):
     g = sum(a*b for a,b in zip(ref,y))/sum(b*b for b in y)
     e = [a-g*b for a,b in zip(ref,y)]
@@ -26,11 +26,11 @@ def bands(ref, y):
     return ' '.join(f'{v:6.1f}' for v in r)
 raw = struct.pack('<%df' % len(s), *s)
 for name, pat in [(a, b) for a, b in (x.split('=') for x in sys.argv[2:])]:
-    bits = subprocess.run([os.environ.get('SHAPE', 'build/shape'), pat, '32', '48', '0.9'], input=raw, capture_output=True).stdout
+    bits = subprocess.run([os.environ.get('SHAPE', 'build/shape'), pat, '32', '48', '0.9'] + os.environ.get('SHAPEOPT', '').split(), input=raw, capture_output=True).stdout
     p = [int(v) for v in pat.split(',')]
     ev, t = [], 0
     for k, b in enumerate(bits):
         ev.append((t, b - 48)); t += p[k % len(p)]
-    y = m.tv(m.averaged(ev), total)
+    y = m.tv(m.averaged(ev), total, int(os.environ.get('OVER', '4')))
     m.wav(f'{d}/{name}.wav', y, 12000)
     print(f'{name:10s} {len(bits)*m.CLOCK/t/1000:5.1f}k bits/s  150-3.4k 3.4-8k 8-15k:', bands([v*0.9/0.55 for v in ref], y))
