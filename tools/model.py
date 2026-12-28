@@ -57,10 +57,13 @@ def glottal(n, oq=0.6):
     return [flow[i] - flow[i - 1] for i in range(n)]
 
 
-def period(vowel, n=60, emph=True):
+def period(vowel, n=60, emph=True, opening=None):
     """the steady vowel's one period at n samples (6000/n Hz), starting at
-    the glottal closure; pre-emphasized against the TV's de-emphasis"""
-    src = glottal(n)
+    the glottal closure; pre-emphasized against the TV's de-emphasis.
+    opening: the glottal pulse's open phase in samples (default 60% of the
+    period; a voice's pulse doesn't stretch with a long period: a stored
+    period meant for higher pitches too keeps a short one)"""
+    src = glottal(n, opening / n if opening else 0.6)
     res = [resonator(f, b) for f, b in zip(VOWELS[vowel], BW) if f < FS / 2]
     state = [[0.0, 0.0] for _ in res]
     out = []

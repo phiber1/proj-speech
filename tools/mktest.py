@@ -16,6 +16,7 @@ the data), and jumps there.  Byte $A0 ends a segment: the control routine
 ($A000) takes the next segment's address from the play list.
 
 Public domain (Unlicense)."""
+import cmath
 import math
 import os
 import struct
@@ -49,12 +50,14 @@ GAP = 8                 # silence's segments between vowels (0.08 s)
 PRE_MIN = 26            # a vowel's period: the fewest samples its start must lead the glottal pulse
                         # (room to skip: 130 Hz starts 98 bytes, 24.3 samples, in)
 PRE_MAX = 50            # ... and the most
+OPENING = 33            # the glottal pulse's open phase (samples: 60% of a 110 Hz period)
 F_HI, F_LO = 130, 95    # each vowel's pitch, falling from F_HI to F_LO (Hz)
 SEARCH = 32             # the encoder's paths kept (M)
 DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
 SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (linear)
 SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
 POLISH = os.environ.get("POLISH", "build/polish")   # the periodic polish ('' : none)
+SKIPS = 5               # the polish: the start points it serves at once (0 .. the most skipped)
 PSHELF = 0              # its extra weight above 3.4 kHz
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
@@ -92,6 +95,9 @@ def resampled(base, nper, nreps=8):
     return out
 
 
+BASES = {}                      # (each vowel's period as stored: for the ideal rendering)
+
+
 def steady_bits(shape, vowel):
     """the vowel's period (None: silence) as the loop plays it over and
     over: VARIANTS of them, the bits of consecutive repeats once the
@@ -103,6 +109,8 @@ def steady_bits(shape, vowel):
     nper = period_cycles() / m.CPS
     reps = max(8, 3 * VARIANTS + 5)
     base = placed(shape, vowel) if vowel else None
+    if vowel:
+        BASES[vowel] = base
     x = resampled(base, nper, reps) if vowel else [0.0] * int(nper * reps)
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
@@ -122,27 +130,48 @@ def steady_bits(shape, vowel):
 
 
 def polished(base, data):
-    """the period's bits polished knowing the period repeats (tools/polish.c,
-    as MCPHREAK's sine loops were): each harmonic's error up to 20 kHz,
-    weighed as heard, made least by single flips and neighbor swaps; the
-    control routine's bits fixed"""
+    """the period's bits polished knowing it repeats (tools/polish.c, as
+    MCPHREAK's sine loops were), for every pitch it's played at: the loops
+    that start 0 .. the most bytes in (SKIPS of them), each against the
+    vowel's period cut the same way; each harmonic's error up to 20 kHz,
+    weighed as heard, made least over all of them by single flips and
+    neighbor swaps; the control routine's bits fixed"""
     pat = period_pattern()
+    P = period_cycles()
     nb = len(base)
-    X = []
+    X = []                              # (the period's harmonics: one period = P cycles)
     for k in range(1, nb // 2):
-        z = sum(v * complex(math.cos(2 * math.pi * k * i / nb), -math.sin(2 * math.pi * k * i / nb))
-                for i, v in enumerate(base)) / nb
-        X.append(z * SCALE)
-    lines = [f"{len(pat)} {period_cycles()} {len(X)}"]
+        X.append(sum(v * complex(math.cos(2 * math.pi * k * i / nb), -math.sin(2 * math.pi * k * i / nb))
+                     for i, v in enumerate(base)) / nb * SCALE)
+    lines = [str(len(pat))]
     d = 0
     for e in pat:
         if ":" in e:
-            c, b = e.split(":")
-            lines.append(f"{c} 1 {b}")
+            c, bit = e.split(":")
+            lines.append(f"{c} 1 {bit}")
         else:
             lines.append(f"{e} 0 {data[d]}")
             d += 1
-    lines += [f"{z.real:.9g} {z.imag:.9g}" for z in X]
+    most = NBYTES - round((m.CLOCK / F_HI - CTL) / sum(ROUT))
+    skips = sorted({round(most * j / (SKIPS - 1)) for j in range(SKIPS)})
+    lines.append(str(len(skips)))
+    for sk in skips:
+        tau = sk * sum(ROUT)
+        Pl = P - tau
+        M = int(20000 * Pl / m.CLOCK)
+        lines.append(f"{sk * 6} {Pl} {M}")
+        for mm in range(1, M + 1):
+            Om = 2 * math.pi * mm / Pl
+            y = 0j
+            for k, Xk in enumerate(X, 1):
+                for kk, Z in ((k, Xk), (-k, Xk.conjugate())):
+                    om = 2 * math.pi * kk / P
+                    if abs(om - Om) < 1e-12:
+                        y += Z * cmath.exp(1j * om * tau) * Pl
+                    else:
+                        y += Z * cmath.exp(1j * om * tau) * (cmath.exp(1j * (om - Om) * Pl) - 1) / (1j * (om - Om))
+            y /= Pl
+            lines.append(f"{y.real:.9g} {y.imag:.9g}")
     r = subprocess.run([POLISH, "20000", str(PSHELF)], input="\n".join(lines) + "\n", capture_output=True,
                        text=True, check=True)
     sys.stderr.write(r.stderr)
@@ -156,7 +185,7 @@ def placed(shape, vowel):
     pulse, the loudest and fastest part, would leave an error there every
     period: a buzz on the open vowels)"""
     nper = period_cycles() / m.CPS
-    base = m.period(vowel, round(nper))
+    base = m.period(vowel, round(nper), opening=OPENING)
     pat = ",".join(period_pattern())
     best = None
     for pre in range(PRE_MIN, PRE_MAX + 1, 2):
@@ -203,6 +232,35 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
 
 def chunks(bits):
     return [sum(bits[i + j] << (5 - j) for j in range(6)) for i in range(0, len(bits), 6)]
+
+
+def ideal(play, path):
+    """what the play list would sound like with no bits (the vowels' stored
+    periods, cut the same way, at 6 kHz): for comparing the playback with
+    the voice itself"""
+    P, rb = period_cycles(), sum(ROUT)
+    harm = {}
+    for v, base in BASES.items():
+        nb = len(base)
+        harm[v] = [sum(x * cmath.exp(-2j * math.pi * k * i / nb) for i, x in enumerate(base)) / nb
+                   for k in range(1, nb // 2)]
+    spans, t = [], 0
+    for n, sk in play:
+        ln = (NBYTES - sk) * rb + CTL
+        spans.append((t, t + ln, n[:-1] if n != "--" else None, sk * rb))
+        t += ln
+    out, j = [], 0
+    for i in range(int(t / m.CPS)):
+        tc = i * m.CPS
+        while spans[j][1] <= tc:
+            j += 1
+        t0, _, v, tau = spans[j]
+        if v is None:
+            out.append(0.0)
+            continue
+        tt = tc - t0 + tau
+        out.append(sum(2 * (Z * cmath.exp(2j * math.pi * k * tt / P)).real for k, Z in enumerate(harm[v], 1)))
+    open(path, "wb").write(struct.pack("<%df" % len(out), *out))
 
 
 def main():
@@ -297,6 +355,7 @@ def main():
                 w += c
                 f.write(f"{w} {b}\n")
             t += CTL
+    ideal(play, tl.replace(".tl", "_ideal.f32"))
     print(f"{len(play)} segments, stored period {period_cycles()} cycles ({m.CLOCK / period_cycles():.2f} Hz), "
           f"pitch {F_HI}-{F_LO} Hz by skipping")
 

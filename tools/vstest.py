@@ -42,6 +42,12 @@ def main():
     m.wav(os.path.join(d, "vmc10.wav"), vm[lag:], 12000)
     analog = m.tv(m.averaged(ev), total, 20)
     m.wav(os.path.join(d, "model_analog.wav"), analog, 12000)
+    ip = tl.replace(".tl", "_ideal.f32")       # (the voice with no bits: mktest's, if there)
+    if os.path.exists(ip):
+        b = open(ip, "rb").read()
+        x = list(struct.unpack("<%df" % (len(b) // 4), b))
+        up = m.upsample(x, 18)
+        m.wav(os.path.join(d, "ideal.wav"), m.tv(m.held_float(up, 18), len(x) * m.CPS, 20), 12000 / 0.55 * 0.9)
 
 
 if __name__ == "__main__":
