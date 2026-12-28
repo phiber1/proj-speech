@@ -234,7 +234,7 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 [got[(1, d)] for d in range(nd - window, nd)])
     return data
 
-def segment_bits(shape, x6, nbytes, exact=False, final=False):
+def segment_bits(shape, x6, nbytes, exact=False, final=False, fs=None):
     """a segment played once (not looped: a noise, say): x6, the target at
     6 kHz from its start, as nbytes of data, the control routine's bits
     after them (fixed).  exact: x6 at the speaker's own scale (-1 off, +1
@@ -246,10 +246,12 @@ def segment_bits(shape, x6, nbytes, exact=False, final=False):
     else:
         pat[-1] = str(CTL_BITS[0][0])
         pat += [f"{CTL_BITS[i + 1][0] if i + 1 < len(CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(CTL_BITS)]
-    need = int((nbytes * sum(ROUT) + CTL + 600) / m.CPS) + 2
+    fs = fs or m.FS
+    need = int((nbytes * sum(ROUT) + CTL + 600) / m.CLOCK * fs) + 2
     x = (list(x6) + [x6[-1] if exact else 0.0] * need)[:need]
     out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", "1" if exact else str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
-                         input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True).stdout
+                         input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
+                         env=dict(os.environ, SHAPE_FS=str(fs))).stdout
     return [b - 48 for b in out][:nbytes * 6]
 
 

@@ -43,7 +43,7 @@
 #include <string.h>
 
 #define CLOCK 894886.25
-#define FS 6000.0
+static double FS = 6000.0;      /* the voice's sample rate (SHAPE_FS: a noise may come at more) */
 #define MAXM 256
 #define MAXQ 6
 #define NS (2 + 2 * MAXQ)
@@ -101,6 +101,7 @@ int main(int argc, char **argv)
         fix[npat] = c ? (c[1] == '1') : -1;
         pat[npat++] = atoi(s);
     }
+    if (getenv("SHAPE_FS")) FS = atof(getenv("SHAPE_FS"));
     int M = argc > 2 ? atoi(argv[2]) : 32, D = argc > 3 ? atoi(argv[3]) : 48;
     double scale = argc > 4 ? atof(argv[4]) : 0.9;
     if (M > MAXM) M = MAXM;
