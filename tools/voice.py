@@ -54,8 +54,8 @@ FS_N = ph.FS_N
 BREATH_S = 0.05
 
 # the reference engine's timing (seconds) and pitch (Hz)
-DUR = {"V1": 0.15, "V0": 0.07, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
-       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.04, "CLOS": 0.05, "ASP": 0.04, "REL": 0.05, "WORD": 0.0,
+DUR = {"V1": 0.15, "V0": 0.09, "V0F": 0.11, "GLOT": 0.025, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
+       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.04, "CLOS": 0.05, "ASP": 0.04, "REL": 0.025, "WORD": 0.0,
        "PAUSE": 0.18}       # (connected speech: no gap between words, a stop's closure is the gap)
 F0_START, F0_END, F0_STRESS = 126, 108, 7
 GLIDE_N = 3                     # periods a glide takes at each side of a vowel
@@ -265,7 +265,8 @@ def engine(text, rnd):
         if k in ("V", "D"):
             vi += 1
             f0 += F0_STRESS if st == 1 else 0
-            secs = DUR[("V" if k == "V" else "D") + ("1" if st == 1 else "0")]
+            word_end = i + 1 >= len(toks) or toks[i + 1][0] in "/."
+            secs = DUR["V0F"] if k == "V" and st != 1 and word_end else DUR[("V" if k == "V" else "D") + ("1" if st == 1 else "0")]
             ps = periods(secs, f0)
             v0, v1 = (p, p) if k == "V" else DIPH[p]
             prev, nxt = place_of(i - 1), place_of(i + 1)
@@ -310,11 +311,16 @@ def engine(text, rnd):
                         out.append(("ZH", sk))
             elif p in ("P", "T", "K") and i + 1 < len(toks) and voiced(kind_of(toks[i + 1][0])):
                 hiss_pieces("HH", DUR["ASP"])
-            elif p in ("P", "T", "K") and all(t[0] in "/." for t in toks[i + 1:]):
-                hiss_pieces("HH", DUR["REL"])       # (a final stop released: a breath, or it's lost)
+            elif p in ("P", "T", "K") and i + 1 < len(toks) and toks[i + 1][0] == "." and \
+                    not all(t[0] in "/." for t in toks[i + 1:]):
+                hiss_pieces("HH", DUR["REL"])       # (before a pause: released with a short breath; at the
+                                                    # ... very end the breath out releases it: both = "-ed")
         elif p == "/":
             if DUR["WORD"]:
                 silence(DUR["WORD"])
+            nk = kind_of(toks[i + 1][0]) if i + 1 < len(toks) else "."
+            if nk in ("V", "D"):                    # (a word starting with a vowel: a little glottal break)
+                silence(DUR["GLOT"])
         elif p == ".":
             silence(DUR["PAUSE"])
     return out
