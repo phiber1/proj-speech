@@ -48,9 +48,10 @@ VFRIC = {"Z": ((300, 1600, 2600), 2600, 0.45, 0.25), "V": ((300, 1100, 2300), 15
 HISS = {"S": 0.07, "SH": 0.07, "F": 0.04, "HH": 0.032}   # (the loops' seconds)
 BURST = {"P": "P", "B": "P", "T": "T", "D": "T", "K": "K", "G": "K"}
 PLACE = {"P": "LAB", "B": "LAB", "M": "LAB", "F": "LAB", "V": "LAB", "W": "LAB",
-         "T": "ALV", "D": "ALV", "N": "ALV", "S": "ALV", "Z": "ALV", "TH": "ALV", "DH": "ALV", "L": "ALV",
-         "SH": "ALV", "ZH": "ALV", "CH": "ALV", "JH": "ALV", "Y": "ALV", "R": "ALV",
+         "T": "ALV", "D": "ALV", "N": "ALV", "S": "ALV", "Z": "ALV", "TH": "ALV", "DH": "ALV",
+         "SH": "ALV", "ZH": "ALV", "CH": "ALV", "JH": "ALV",
          "K": "VEL", "G": "VEL", "NG": "VEL"}
+# (L, R, Y: no place: their own formants join the vowel directly; an alveolar glide's F2 is wrong for them)
 GLIDE_AMP, SOFT = 0.8, 0.55     # a glide period's loudness, a soft period's
 FS_N = ph.FS_N
 BREATH_S = 0.06
