@@ -54,8 +54,9 @@ FS_N = ph.FS_N
 BREATH_S = 0.05
 
 # the reference engine's timing (seconds) and pitch (Hz)
-DUR = {"V1": 0.15, "V0": 0.08, "D1": 0.21, "D0": 0.12, "SON": 0.07, "SONF": 0.12, "S": 0.11, "SH": 0.11, "F": 0.09,
-       "TH": 0.08, "HH": 0.06, "VF": 0.08, "CLOS": 0.06, "ASP": 0.04, "WORD": 0.04, "PAUSE": 0.18}
+DUR = {"V1": 0.15, "V0": 0.07, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
+       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.04, "CLOS": 0.05, "ASP": 0.04, "REL": 0.05, "WORD": 0.0,
+       "PAUSE": 0.18}       # (connected speech: no gap between words, a stop's closure is the gap)
 F0_START, F0_END, F0_STRESS = 126, 108, 7
 GLIDE_N = 3                     # periods a glide takes at each side of a vowel
 
@@ -293,7 +294,7 @@ def engine(text, rnd):
             for sk in periods(DUR["SONF" if final else "SON"], f0):
                 out.append((p, sk))
         elif k == "VF":
-            for sk in periods(DUR["VF"], f0):
+            for sk in periods(DUR.get(p, DUR["VF"]), f0):
                 out.append((p, sk))
         elif k == "HISS":
             hiss_pieces(p, DUR.get(p, 0.09))
@@ -309,8 +310,11 @@ def engine(text, rnd):
                         out.append(("ZH", sk))
             elif p in ("P", "T", "K") and i + 1 < len(toks) and voiced(kind_of(toks[i + 1][0])):
                 hiss_pieces("HH", DUR["ASP"])
+            elif p in ("P", "T", "K") and all(t[0] in "/." for t in toks[i + 1:]):
+                hiss_pieces("HH", DUR["REL"])       # (a final stop released: a breath, or it's lost)
         elif p == "/":
-            silence(DUR["WORD"])
+            if DUR["WORD"]:
+                silence(DUR["WORD"])
         elif p == ".":
             silence(DUR["PAUSE"])
     return out
