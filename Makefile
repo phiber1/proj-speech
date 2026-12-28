@@ -3,6 +3,8 @@
 #   make            build/shape (the encoder), build/test.raw (the playback test)
 #   make vstest     the test played in VMC10 (headless), compared with the model
 #   make run        the test in the VMC10 emulator (MCX32-SD)
+#   make word       the first word (HELLO): built, played headless, compared (WAVs in build/word/)
+#   make run-word   the word in the emulator
 #
 # Public domain (Unlicense).
 VMC10   ?= $(HOME)/vmc10-linux
@@ -10,7 +12,7 @@ EMU     ?= $(VMC10)/vmc10
 NICE    := nice -n 19
 CC      ?= cc
 
-all: build/shape build/test.raw
+all: build/shape build/test.raw build/word.raw
 
 build:
 	mkdir -p build
@@ -38,4 +40,22 @@ vstest: build/test.raw
 run: build/test.raw
 	$(EMU) --mcx32sd --load build/test.raw@4200 --type 'EXEC 20480\n'
 
-.PHONY: all vstest run
+build/word.asm build/word.tl: tools/word.py tools/mktest.py tools/model.py build/shape build/polish
+	$(NICE) python3 tools/word.py build/shape build/word.asm build/word.tl 2>/dev/null
+
+build/word.p: build/word.asm
+	cd build && asl -q -L -U word.asm
+
+build/word.raw: build/word.p
+	p2bin -q -r '$$4200-$$ABFF' $< $@
+
+word: build/word.raw
+	mkdir -p build/word
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin \
+	    frames:100 load:build/word.raw,4200 pc:5000 audio:build/word/vm.raw frames:150 >/dev/null
+	$(NICE) python3 tools/vstest.py build/word.tl build/word/vm.raw build/word
+
+run-word: build/word.raw
+	$(EMU) --mcx32sd --load build/word.raw@4200 --type 'EXEC 20480\n'
+
+.PHONY: all vstest run word run-word
