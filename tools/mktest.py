@@ -41,11 +41,15 @@ ROUT = [4, 4, 4, 14, 4, 7]  # a routine's bits: cycles from each write to the ne
 # buzz at the period's rate that's left, -41 dB under the vowels)
 CTL_BITS = [(11, 0), (7, 1), (7, 1), (8, 0), (12, 0), (7, 1), (4, 1), (12, 1), (6, 0)]
 CTL = sum(c for c, _ in CTL_BITS)     # (cycles it adds to a period: 74, the last data bit to the next segment's first, less a byte's 7)
-NBYTES = 241            # a period's data bytes: 241 x 37 + 45 = 8962 cycles (99.85 Hz)
+NBYTES = 282            # a period's data bytes: 282 x 37 + 74 = 10508 cycles (85.16 Hz: the lowest pitch;
+                        # higher ones start later in it, skipping some of the quiet before the pulse)
 IDLE = 0b000110         # silence: this chunk repeated (a tone only at 24.2 kHz and up)
 REPS = 45               # each vowel's periods (0.45 s)
 GAP = 8                 # silence's segments between vowels (0.08 s)
-PRE_MAX = 40            # a vowel's period: the most samples its start may lead the glottal pulse
+PRE_MIN = 26            # a vowel's period: the fewest samples its start must lead the glottal pulse
+                        # (room to skip: 130 Hz starts 98 bytes, 24.3 samples, in)
+PRE_MAX = 50            # ... and the most
+F_HI, F_LO = 130, 95    # each vowel's pitch, falling from F_HI to F_LO (Hz)
 SEARCH = 32             # the encoder's paths kept (M)
 DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
 SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (linear)
@@ -151,11 +155,11 @@ def placed(shape, vowel):
     pulse, the one the encoder gets closest with (its fixed bits on the
     pulse, the loudest and fastest part, would leave an error there every
     period: a buzz on the open vowels)"""
-    base = m.period(vowel)
     nper = period_cycles() / m.CPS
+    base = m.period(vowel, round(nper))
     pat = ",".join(period_pattern())
     best = None
-    for pre in range(0, PRE_MAX + 1, 2):
+    for pre in range(PRE_MIN, PRE_MAX + 1, 2):
         b = base[-pre:] + base[:-pre] if pre else base
         x = resampled(b, nper, 8)
         r = subprocess.run([shape, pat, str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
@@ -216,10 +220,17 @@ def main():
         r = next(r for r in regions if r[1] - r[0] >= NBYTES + 1)
         addr[n] = r[0]
         r[0] += NBYTES + 1
-    play = []
+    play = []                           # (each: the segment, and the bytes skipped at its start)
     for v in order:
         nv = sum(1 for n in periods if n[:-1] == v)
-        play += [f"{v}{i % nv}" for i in range(REPS)] + ["--"] * GAP
+        t, i = 0, 0
+        while t < 0.45 * m.CLOCK:
+            f0 = F_HI - (F_HI - F_LO) * t / (0.45 * m.CLOCK)
+            nb = round((m.CLOCK / f0 - CTL) / sum(ROUT))
+            play.append((f"{v}{i % nv}", NBYTES - nb))
+            t += nb * sum(ROUT) + CTL
+            i += 1
+        play += [("--", 0)] * GAP
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",
@@ -231,7 +242,7 @@ def main():
           f"                jmp     ${ESC:02X}00",
           "plist:"]
     for k in range(0, len(play), 8):
-        L.append("                fdb     " + ",".join(f"${addr[n]:04X}" for n in play[k:k + 8]))
+        L.append("                fdb     " + ",".join(f"${addr[n] + sk:04X}" for n, sk in play[k:k + 8]))
     L.append("                fdb     0")
     for v in range(64):
         bits = [(v >> (5 - j)) & 1 for j in range(6)]
@@ -276,8 +287,8 @@ def main():
     with open(tl, "w") as f:
         t = 0
         offs = [4, 8, 12, 16, 30, 34]       # (a routine's writes, from its entry)
-        for n in play:
-            for c in periods[n]:
+        for n, sk in play:
+            for c in periods[n][sk:]:
                 for j in range(6):
                     f.write(f"{t + offs[j]} {(c >> (5 - j)) & 1}\n")
                 t += sum(ROUT)
@@ -286,7 +297,8 @@ def main():
                 w += c
                 f.write(f"{w} {b}\n")
             t += CTL
-    print(f"{len(play)} segments, period {period_cycles()} cycles ({m.CLOCK / period_cycles():.2f} Hz)")
+    print(f"{len(play)} segments, stored period {period_cycles()} cycles ({m.CLOCK / period_cycles():.2f} Hz), "
+          f"pitch {F_HI}-{F_LO} Hz by skipping")
 
 
 if __name__ == "__main__":
