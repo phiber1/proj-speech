@@ -4,18 +4,22 @@
  * de-emphasis, a 4th-order 15 kHz low-pass), is least, its bits written
  * at the MC-10 loop's exact times.
  *
- *   shape PATTERN [M D SCALE LP NBQ IDLE] < voice.f32 > bits
+ *   shape PATTERN [M D SCALE LP NBQ IDLE FREE] < voice.f32 > bits
  *
  * IDLE: the bits for silence, a byte's worth (e.g. 101010): wherever the
  * voice is exactly silent (no sample within TAPS of it), the bits are
  * forced to it (a pattern repeating once a byte has no tone below the
- * byte rate); the search plans the bits around it.
+ * byte rate); the search plans the bits around it.  FREE: the last bits
+ * of every PATTERN's worth left to the search, silent or not (before the
+ * control routine's own: they balance it out; the next PATTERN's start
+ * still the idle's, so a period looped joins as the search planned).
  *
  * LP, NBQ: the weighting's low-pass (Hz) and its biquads (Butterworth, 2 x
  * NBQ poles): the band the error is counted in (default 22 kHz, 4: past
  * hearing, so that no idle pattern leaves a tone there).
  *
  * PATTERN: the cycles from each bit's write to the next's, a byte's worth
+ * (a bit written by the code itself, not the data: CYCLES:BIT)
  * (e.g. 4,4,4,14,4,7: the playback loop's; or a whole period's, its
  * last bit held through the control routine).  IDLE repeats with it.  The voice is interpolated
  * (windowed sinc) to every cycle; the error weighed cycle by cycle.  An
@@ -80,7 +84,12 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "shape PATTERN [M D SCALE]\n"); return 2; }
     int *pat = malloc(sizeof *pat * (strlen(argv[1]) / 2 + 2)), npat = 0;
-    for (char *s = strtok(argv[1], ","); s; s = strtok(NULL, ",")) pat[npat++] = atoi(s);
+    signed char *fix = malloc(strlen(argv[1]) / 2 + 2);     /* a bit fixed by the code (cycles:bit), else -1 */
+    for (char *s = strtok(argv[1], ","); s; s = strtok(NULL, ",")) {
+        char *c = strchr(s, ':');
+        fix[npat] = c ? (c[1] == '1') : -1;
+        pat[npat++] = atoi(s);
+    }
     int M = argc > 2 ? atoi(argv[2]) : 32, D = argc > 3 ? atoi(argv[3]) : 48;
     double scale = argc > 4 ? atof(argv[4]) : 0.9;
     if (M > MAXM) M = MAXM;
@@ -88,6 +97,7 @@ int main(int argc, char **argv)
     double lp = argc > 5 ? atof(argv[5]) : 15000;
     nbq = argc > 6 ? atoi(argv[6]) : 2;
     const char *idle = argc > 7 ? argv[7] : NULL;
+    int freeb = argc > 8 ? atoi(argv[8]) : 0;
     if (nbq < 1) nbq = 1;
     if (nbq > MAXQ) nbq = MAXQ;
     de_a = 1 - exp(-2 * M_PI * 2122 / CLOCK);
@@ -119,14 +129,17 @@ int main(int argc, char **argv)
     static path p[MAXM], cnd[2 * MAXM];
     int np = 1;
     memset(p, 0, sizeof p);
-    long t = 0, cyc = 0;
+    long t = 0, cyc = 0, nidle = 0;    /* nidle: data bits so far (the idle pattern's place) */
     for (long k = 0; cyc < cycles; k++) {
         int hold = pat[k % npat];
-        int nc = 0, force = -1;
-        if (idle) {
+        int nc = 0, force = fix[k % npat];
+        if (idle && force < 0) {
             long si = (long)(cyc * FS / CLOCK);
-            if (si < nin && quiet[si]) force = idle[k % (long)strlen(idle)] == '1';
+            long pos = k % npat;
+            if (si < nin && quiet[si] && pos < npat - freeb)
+                force = idle[nidle++ % (long)strlen(idle)] == '1';
         }
+        if (fix[k % npat] < 0 && !(idle && force >= 0)) nidle++;
         for (int i = 0; i < np; i++)
             for (int b = 0; b < 2; b++) {
                 if (force >= 0 && b != force) continue;
