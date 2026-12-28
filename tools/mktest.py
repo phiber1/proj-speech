@@ -45,6 +45,9 @@ NBYTES = 241            # a period's data bytes: 241 x 37 + 45 = 8962 cycles (99
 IDLE = 0b000110         # silence: this chunk repeated (a tone only at 24.2 kHz and up)
 REPS = 45               # each vowel's periods (0.45 s)
 GAP = 8                 # silence's segments between vowels (0.08 s)
+PRE_MAX = 40            # a vowel's period: the most samples its start may lead the glottal pulse
+SEARCH = 32             # the encoder's paths kept (M)
+DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
 SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
@@ -92,11 +95,11 @@ def steady_bits(shape, vowel):
     the search (to balance it out); one variant"""
     nper = period_cycles() / m.CPS
     reps = max(8, 3 * VARIANTS + 5)
-    x = resampled(m.period(vowel), nper, reps) if vowel else [0.0] * int(nper * reps)
+    x = resampled(placed(shape, vowel), nper, reps) if vowel else [0.0] * int(nper * reps)
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
-    out = subprocess.run([shape, ",".join(pat), "32", "48", str(SCALE), "15000", "2", idle, str(FREE)],
+    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", idle, str(FREE), str(DE)],
                          input=raw, capture_output=True, check=True).stdout
     bits = [b - 48 for b in out]
     per, nd = len(pat), NBYTES * 6
@@ -106,6 +109,28 @@ def steady_bits(shape, vowel):
         x3 = x[:int(nper * 3 * k) + 1]
         data = seamless(shape, pat * k, x3, data)
     return [data[i * nd:(i + 1) * nd] for i in range(k)]
+
+def placed(shape, vowel):
+    """the vowel's period started where the control routine's own bits do
+    least harm: of the starts up to PRE_MAX samples before the glottal
+    pulse, the one the encoder gets closest with (its fixed bits on the
+    pulse, the loudest and fastest part, would leave an error there every
+    period: a buzz on the open vowels)"""
+    base = m.period(vowel)
+    nper = period_cycles() / m.CPS
+    pat = ",".join(period_pattern())
+    best = None
+    for pre in range(0, PRE_MAX + 1, 2):
+        b = base[-pre:] + base[:-pre] if pre else base
+        x = resampled(b, nper, 8)
+        r = subprocess.run([shape, pat, str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE)],
+                           input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
+                           env=dict(os.environ, SHAPE_REPORT="1"))
+        snr = float(r.stderr.decode().split("error ")[1].split(" dB")[0])
+        if best is None or snr > best[0]:
+            best = (snr, b)
+    return best[1]
+
 
 def seamless(shape, pat, x3, data, window=None, passes=3):
     """the period's bits made to join themselves: three periods looped, all
@@ -130,7 +155,7 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 full.append(e if free else f"{e}:{data[d]}")
                 where.append((rep, d))
                 d += 1
-        out = subprocess.run([shape, ",".join(full), "32", "48", str(SCALE)], input=raw,
+        out = subprocess.run([shape, ",".join(full), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE)], input=raw,
                              capture_output=True, check=True).stdout
         got = {w: v - 48 for w, v in zip(where, out) if w}
         data = ([got[(2, d)] for d in range(window)] + data[window:nd - window] +

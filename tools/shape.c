@@ -4,7 +4,11 @@
  * de-emphasis, a 4th-order 15 kHz low-pass), is least, its bits written
  * at the MC-10 loop's exact times.
  *
- *   shape PATTERN [M D SCALE LP NBQ IDLE FREE] < voice.f32 > bits
+ *   shape PATTERN [M D SCALE LP NBQ IDLE FREE DE] < voice.f32 > bits
+ *
+ * DE: the de-emphasis's corner in the weighting (Hz; default 2122, the
+ * TV's; 0: none, the error counted flat to LP: the ear is most sensitive
+ * at 2-5 kHz, where the TV's de-emphasis would make it look cheap).
  *
  * IDLE: the bits for silence, a byte's worth (e.g. 101010): wherever the
  * voice is exactly silent (no sample within TAPS of it), the bits are
@@ -96,11 +100,12 @@ int main(int argc, char **argv)
     if (D > 63) D = 63;
     double lp = argc > 5 ? atof(argv[5]) : 15000;
     nbq = argc > 6 ? atoi(argv[6]) : 2;
-    const char *idle = argc > 7 ? argv[7] : NULL;
+    const char *idle = argc > 7 && strcmp(argv[7], "-") ? argv[7] : NULL;
     int freeb = argc > 8 ? atoi(argv[8]) : 0;
+    double dehz = argc > 9 ? atof(argv[9]) : 2122;
     if (nbq < 1) nbq = 1;
     if (nbq > MAXQ) nbq = MAXQ;
-    de_a = 1 - exp(-2 * M_PI * 2122 / CLOCK);
+    de_a = dehz > 0 ? 1 - exp(-2 * M_PI * dehz / CLOCK) : 1.0;
     double K = tan(M_PI * lp / CLOCK);
     for (int q = 0; q < nbq; q++) {
         double Q = 1 / (2 * cos(M_PI * (2 * q + 1) / (4 * nbq))), n = 1 / (1 + K / Q + K * K);
@@ -129,6 +134,7 @@ int main(int argc, char **argv)
     static path p[MAXM], cnd[2 * MAXM];
     int np = 1;
     memset(p, 0, sizeof p);
+    double spent = 0;
     long t = 0, cyc = 0, nidle = 0;    /* nidle: data bits so far (the idle pattern's place) */
     for (long k = 0; cyc < cycles; k++) {
         int hold = pat[k % npat];
@@ -156,6 +162,7 @@ int main(int argc, char **argv)
         np = nc < M ? nc : M;
         memcpy(p, cnd, np * sizeof *p);
         double base = p[0].cost;
+        spent += base;
         for (int i = 0; i < np; i++) p[i].cost -= base;
         if (t >= D) {
             int b = (int)((p[0].hist >> D) & 1), n = 0;
@@ -168,5 +175,10 @@ int main(int argc, char **argv)
         cyc += hold;
     }
     for (int k = (t < D ? (int)t : D) - 1; k >= 0; k--) putchar('0' + (int)((p[0].hist >> k) & 1));
+    if (getenv("SHAPE_REPORT")) {       /* the weighted error against the weighted voice, over the run */
+        double z[NS] = {0}, sig = 0;
+        for (long c = 0; c < cycles; c++) { double y = weigh(z, tgt[c]); sig += y * y; }
+        fprintf(stderr, "shape: weighted error %.1f dB under the voice\n", 10 * log10(sig / (spent + 1e-30)));
+    }
     return 0;
 }
