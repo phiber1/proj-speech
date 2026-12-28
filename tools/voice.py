@@ -41,8 +41,10 @@ DIPH = {"EY": ("EH", "IY"), "AY": ("AA", "IY"), "OY": ("AO", "IY"), "AW": ("AA",
 SONOR = {"M": ((250, 1000, 2200), 0.4), "N": ((250, 1700, 2600), 0.35), "NG": ((250, 2300, 2750), 0.35),
          "L": ((360, 1050, 2700), 0.6), "R": ((310, 1060, 1380), 0.6), "W": ((290, 610, 2150), 0.6),
          "Y": ((260, 2070, 3020), 0.6)}
-VFRIC = {"Z": ((300, 1600, 2600), 2600), "V": ((300, 1100, 2300), 1500), "DH": ((300, 1500, 2500), 2200),
-         "ZH": ((300, 1800, 2600), 2200)}       # (the voicing's formants, the noise's center)
+VFRIC = {"Z": ((300, 1600, 2600), 2600, 0.45, 0.25), "V": ((300, 1100, 2300), 1500, 0.45, 0.25),
+         "DH": ((270, 1400, 2500), 2200, 0.5, 0.06), "ZH": ((300, 1800, 2600), 2200, 0.45, 0.25)}
+# (the voicing's formants, the noise's center, the voicing's and the noise's loudness: DH mostly voice, its
+# cue the F2 sweep off the teeth into the vowel, not hiss)
 HISS = {"S": 0.08, "SH": 0.08, "F": 0.04, "HH": 0.04}   # (the loops' seconds)
 BURST = {"P": "P", "B": "P", "T": "T", "D": "T", "K": "K", "G": "K"}
 PLACE = {"P": "LAB", "B": "LAB", "M": "LAB", "F": "LAB", "V": "LAB", "W": "LAB",
@@ -55,7 +57,7 @@ BREATH_S = 0.05
 
 # the reference engine's timing (seconds) and pitch (Hz)
 DUR = {"V1": 0.15, "V0": 0.09, "V0F": 0.11, "GLOT": 0.025, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
-       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.04, "CLOS": 0.05, "ASP": 0.04, "REL": 0.025, "WORD": 0.0,
+       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.05, "TAIL": 0.15, "CLOS": 0.05, "ASP": 0.04, "REL": 0.025, "WORD": 0.0,
        "PAUSE": 0.18}       # (connected speech: no gap between words, a stop's closure is the gap)
 F0_START, F0_END, F0_STRESS = 126, 108, 7
 GLIDE_N = 3                     # periods a glide takes at each side of a vowel
@@ -125,7 +127,7 @@ def burst(name, secs=0.012):
     return [v * math.exp(-i / (tau * FS_N)) * amp for i, v in enumerate(x)]
 
 
-def vfric_maker(fm, fc):
+def vfric_maker(fm, fc, av=0.45, an=0.25):
     """a voiced hiss's period: the voicing (soft) and noise (under 3 kHz: the
     period is made at 6 kHz) shaped round fc, the same every period"""
     def make(n):
@@ -141,7 +143,7 @@ def vfric_maker(fm, fc):
             out.append(y)
         nz = out[-n:]
         pk = max(abs(s) for s in nz)
-        return [0.45 * vv + 0.25 * s / pk for vv, s in zip(v, nz)]
+        return [av * vv + an * s / pk for vv, s in zip(v, nz)]
     return make
 
 
@@ -337,6 +339,9 @@ def main():
     play = [("BI", 0)]
     for j, text in enumerate(SAY):
         play += engine(text, rnd)
+        last = parse(text)[-1][0]
+        if j + 1 == len(SAY) and kind_of(last) in ("STOP", "AFF", "HISS"):
+            play += ph.silence(DUR["TAIL"])     # (a breath out straight after a stop is its release: "-ed")
         play += ph.silence(0.5 if j + 1 < len(SAY) else 0.05)
     play.append(("BO", 0))
     periods = {k: d["chunks"] for k, d in DATA.items()}
