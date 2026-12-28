@@ -8,6 +8,7 @@
 #   make phrase     SPEAK AND SPELL (WAVs in build/phrase/); make run-phrase
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
+#                   (VOICE_SET=2: the second test set, every phoneme; rm build/voice.asm when switching)
 #
 # Public domain (Unlicense).
 VMC10   ?= $(HOME)/vmc10-linux
@@ -83,8 +84,9 @@ run-phrase: build/phrase.raw
 build/p2decb: $(ENGINE)/tools/p2decb.c | build
 	$(CC) -O2 -Wall -o $@ $<
 
+VOICE_SET ?= 1
 build/voice.asm build/voice.tl: tools/voice.py tools/phrase.py tools/mktest.py tools/model.py build/shape build/polish
-	$(NICE) python3 tools/voice.py build/shape build/voice.asm build/voice.tl 2>/dev/null
+	VOICE_SET=$(VOICE_SET) $(NICE) python3 tools/voice.py build/shape build/voice.asm build/voice.tl 2>/dev/null
 
 build/voice.p: build/voice.asm
 	cd build && asl -q -L -U voice.asm
@@ -96,7 +98,7 @@ build/sd-voice/SAY.BIN: build/voice.p build/p2decb
 voice: build/sd-voice/SAY.BIN
 	mkdir -p build/voice
 	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-voice \
-	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:760 >/dev/null
+	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:1500 >/dev/null
 	$(NICE) python3 tools/vstest.py build/voice.tl build/voice/vm.raw build/voice
 
 run-voice: build/sd-voice/SAY.BIN

@@ -65,9 +65,16 @@ DUR = {"V1": 0.15, "V0": 0.09, "V0F": 0.11, "GLOT": 0.025, "D1": 0.21, "D0": 0.1
 F0_START, F0_END, F0_STRESS = 126, 108, 7
 GLIDE_N = 3                     # periods a glide takes at each side of a vowel
 
-SAY = ["S P IY1 K / AE1 N D / S P EH1 L",
-       "HH AX0 L OW1",
-       "DH AX0 / EH1 M / S IY1 / T EH1 N / K AE1 N / T AO1 K"]
+SAYS = {"1": ["S P IY1 K / AE1 N D / S P EH1 L",
+              "HH AX0 L OW1",
+              "DH AX0 / EH1 M / S IY1 / T EH1 N / K AE1 N / T AO1 K"],
+        "2": ["SH IY1 / S EH1 L Z / S IY1 / SH EH1 L Z",                     # SHE SELLS SEA SHELLS
+              "W AH1 N / T UW1 / TH R IY1 / F AO1 R / F AY1 V",              # ONE TWO THREE FOUR FIVE
+              "HH AW1 / N AW1 / B R AW1 N / K AW1",                          # HOW NOW BROWN COW
+              "DH AX0 / B IH1 G / G R IY1 N / B OW1 T",                      # THE BIG GREEN BOAT
+              "JH AH1 S T / CH EH1 K / Y AO1 R / M EH1 ZH ER0",              # JUST CHECK YOUR MEASURE
+              "HH AX0 L OW1 / EH1 M / S IY1 / T EH1 N / Y UW1 Z ER0 Z"]}     # HELLO MC-10 USERS
+SAY = SAYS[os.environ.get("VOICE_SET", "1")]    # (the test sentences: set 1, or 2 (every phoneme))
 
 
 def glide_key(place, v):
