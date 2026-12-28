@@ -319,9 +319,16 @@ def program(periods, play, asm, tl):
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",
-          "start:          sei",           # (straight into the first segment: no control
-          "                ldx     #plist",  # ... routine's bits before it, from rest)
-          "                stx     seqp",
+          "start:          tpa",           # (BASIC's state kept: its interrupt mask, its
+          "                psha",          # ... stack, the direct page bytes we borrow)
+          "                sts     savesp",
+          "                sei",
+          "                ldd     seqp",
+          "                std     savedp",
+          "                ldd     sptmp",
+          "                std     savedp+2",
+          "                ldx     #plist",  # (straight into the first segment: no control
+          "                stx     seqp",    # ... routine's bits before it, from rest)
           f"                lds     #${addr[play[0][0]] + play[0][1] - 1:04X}",
           f"                ldaa    #${MODE | 0x80:02X}",
           "                pulb",
@@ -332,6 +339,7 @@ def program(periods, play, asm, tl):
     for k in range(0, len(play), 8):
         L.append("                fdb     " + ",".join(f"${addr[n] + sk:04X}" for n, sk in play[k:k + 8]))
     L.append("                fdb     0")
+    L += ["savesp:         rmb     2", "savedp:         rmb     4"]
     for v in range(64):
         bits = [(v >> (5 - j)) & 1 for j in range(6)]
         st = ["staa" if b else "stab" for b in bits]
@@ -366,7 +374,14 @@ def program(periods, play, asm, tl):
           f"                {st[8]}    $BFFF",
           "jc:             jmp     $0000",
           "done:           stab    $BFFF",   # (the speaker off: at rest, as before)
-          "dl:             bra     dl"]
+          "                lds     savesp",  # (and back to BASIC as it was)
+          "                ldd     savedp",
+          "                std     seqp",
+          "                ldd     savedp+2",
+          "                std     sptmp",
+          "                pula",
+          "                tap",
+          "                rts"]
     for n in names:
         L += [f"                org     ${addr[n]:04X}",
               ]

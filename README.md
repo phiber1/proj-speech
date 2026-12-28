@@ -21,7 +21,7 @@ MC-10 (`build/test.raw`, loaded at `$5000`): ten vowels, each from one
 stored pitch period at about 100 Hz, through the page-dispatch loop (see
 `tools/mktest.py`). `make vstest` plays it in VMC10's headless build and
 compares the result with the model; `make run` plays it in the emulator
-(it types `EXEC 20480`).
+(it types `EXEC 20480`; the program returns to BASIC when it ends).
 
 ## The model
 
