@@ -26,6 +26,7 @@ import math
 import os
 import random
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,7 +76,8 @@ RESTRICT = os.environ.get("PHRASE_RESTRICT") == "1"
 F0X = 1.2 if HIGH else 1.0
 if HIGH:
     mk.NBYTES, mk.PRE_MIN, mk.PRE_MAX, mk.F_HI, mk.OPENING = 191, 10, 34, 155, 27
-LOOP_S = 0.04                   # (restricted: the hiss's stored seconds)
+LOOP_S = 0.08                   # (restricted: the hiss's stored loop, seconds: it repeats this often)
+IN_S = 0.04                     # (... and the first S's opening piece, the speaker's rise from rest in it)
 
 BASES, NOISE = {}, {}
 
@@ -165,12 +167,14 @@ def filtered_noise(n, seed, stages, fs=FS_N):
     return [v / peak for v in x]
 
 
-def noise(name, secs):
-    """a noise's samples (at FS_N), peaking at its loudness"""
+def noise(name, secs, fade_in=True, fade_out=True):
+    """a noise's samples (at FS_N), peaking at its loudness (a loop's or a
+    piece's: without the fades a whole sound has, or it dips at each join)"""
     n = int(secs * FS_N)
     if name.startswith("S"):            # the hiss: 4-8 kHz, steady, faded in and out
         x = filtered_noise(n, 11, [("hp", 4000, 0.7), ("hp", 4000, 0.7), ("lp", 8500, 0.7)])
-        env = [min(1.0, i / (0.02 * FS_N), (n - 1 - i) / (0.015 * FS_N)) for i in range(n)]
+        env = [min(1.0, i / (0.02 * FS_N) if fade_in else 1.0, (n - 1 - i) / (0.015 * FS_N) if fade_out else 1.0)
+               for i in range(n)]
         amp = 0.55
     elif name == "P":                   # a bilabial burst: low, broad, short
         x = filtered_noise(n, 12, [("bp", 900, 0.7)])
@@ -185,6 +189,37 @@ def noise(name, secs):
         env = [math.exp(-i / (0.0025 * FS_N)) for i in range(n)]
         amp = 0.45
     return [v * e * amp for v, e in zip(x, env)]
+
+
+def loop_bits(shape, x, nb, reps=5):
+    """a noise loop's bits, seamless: x (one loop, at FS_N, its control
+    routine's time included) repeated, the loop's pattern (data, the control
+    routine's bits) repeated, the bits of the 4th time round (settled)"""
+    one = [str(c) for c in mk.ROUT * nb]
+    one[-1] = str(mk.CTL_BITS[0][0])
+    one += [f"{mk.CTL_BITS[i + 1][0] if i + 1 < len(mk.CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(mk.CTL_BITS)]
+    xx = x * (reps + 1)
+    out = subprocess.run([shape, ",".join(one * reps), str(mk.SEARCH), "48", str(mk.SCALE)],
+                         input=struct.pack("<%df" % len(xx), *xx), capture_output=True, check=True,
+                         env=dict(os.environ, SHAPE_FS=str(FS_N))).stdout
+    bits = [b - 48 for b in out]
+    return bits[3 * len(one):3 * len(one) + nb * 6]
+
+
+def into_bits(shape, target, nb, loop_chunks, loop_x):
+    """an opening piece's bits (exact scale), planned into the loop that
+    follows it: the loop's bits fixed after it"""
+    one = [str(c) for c in mk.ROUT * nb]
+    one[-1] = str(mk.CTL_BITS[0][0])
+    pat = one + [f"{mk.CTL_BITS[i + 1][0] if i + 1 < len(mk.CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(mk.CTL_BITS)]
+    lb = [(c >> (5 - j)) & 1 for c in loop_chunks for j in range(6)]
+    lp = [f"{h}:{b}" for h, b in zip(mk.ROUT * len(loop_chunks), lb)]
+    pat += lp
+    xx = list(target) + [mk.SCALE * v for v in loop_x]
+    out = subprocess.run([shape, ",".join(pat), str(mk.SEARCH), "48", "1"],
+                         input=struct.pack("<%df" % len(xx), *xx), capture_output=True, check=True,
+                         env=dict(os.environ, SHAPE_FS=str(FS_N))).stdout
+    return [b - 48 for b in out][:nb * 6]
 
 
 def harmonics(base):
@@ -264,10 +299,26 @@ def main():
     lengths = {}                        # (each noise's bytes as stored: its first, longest use)
     for e in script:
         if e[0] == "noise" and e[1] not in lengths:
-            secs = LOOP_S if RESTRICT and e[1].startswith("S") else max(x[2] for x in script if x[0] == "noise" and x[1] == e[1])
+            secs = ((IN_S if e[1] == "S_IN" else LOOP_S) if RESTRICT and e[1].startswith("S")
+                    else max(x[2] for x in script if x[0] == "noise" and x[1] == e[1]))
             lengths[e[1]] = int(secs * m.CLOCK / rb)
     mid = (2 * sum(h for h, b in zip(mk.ROUT, f"{mk.IDLE:06b}") if b == "1") - rb) / rb
+    if RESTRICT:                        # (the S's loop first: seamless, then S_IN planned into it)
+        lengths = dict(sorted(lengths.items(), key=lambda kv: kv[0] != "S"))
     for name, nb in lengths.items():
+        if RESTRICT and name == "S":
+            per = nb * rb + mk.CTL      # (the loop's cycles, the control routine's bits in them)
+            x = noise("S", per / m.CLOCK, fade_in=False, fade_out=False)
+            NOISE[name] = (FS_N, x)
+            periods[name] = mk.chunks(loop_bits(shape, x, nb))
+            continue
+        if RESTRICT and name == "S_IN":
+            x = noise("S", nb * rb / m.CLOCK, fade_out=False)
+            NOISE[name] = (FS_N, x)
+            e_in = [0.5 - 0.5 * math.cos(math.pi * min(1.0, i / (S_FADE * FS_N))) for i in range(len(x))]
+            target = [(e - 1) + mk.SCALE * v for v, e in zip(x, e_in)]
+            periods[name] = mk.chunks(into_bits(shape, target, nb, periods["S"], NOISE["S"][1]))
+            continue
         x = noise(name, nb * rb / m.CLOCK)
         NOISE[name] = (FS_N, x)
         if name == script[0][1]:        # (the phrase's first sound: the speaker's mean rises with its fade in)
@@ -285,8 +336,13 @@ def main():
             if e[1] == "S_IN":                         # ... then the loop from random places)
                 play.append(("S_IN", 0))
                 left -= lengths["S_IN"] + mk.CTL // rb
-            while left > 10:            # (a piece plays from a place in the loop to its end:
-                take = min(left, rnd.randrange(lengths["S"] // 2, lengths["S"]))   # ... its length at random)
+            first = e[1] != "S_IN"      # (after silence: the first piece from a random place in
+            while left > 10:            # ... the loop; then whole loops, seamless; the last cut)
+                take = lengths["S"]
+                if first:
+                    take = rnd.randrange(lengths["S"] // 3, lengths["S"])
+                    first = False
+                take = min(left, take)
                 play.append(("S", lengths["S"] - take))
                 left -= take + mk.CTL // rb
         elif e[0] == "noise":
