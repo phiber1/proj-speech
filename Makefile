@@ -6,6 +6,8 @@
 #   make word       the first word (HELLO): built, played headless, compared (WAVs in build/word/)
 #   make run-word   the word in the emulator
 #   make phrase     SPEAK AND SPELL (WAVs in build/phrase/); make run-phrase
+#   make allophones the SP0256-AL2's 64 allophones as WAVs in allophones_wav/ (from the emulator
+#                   cloned in SP0256_CTS256A-AL2/, built natively: tools/sp0256shim/)
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
 #                   (VOICE_SET=2: the second test set, every phoneme; rm build/voice.asm when switching)
@@ -104,4 +106,16 @@ voice: build/sd-voice/SAY.BIN
 run-voice: build/sd-voice/SAY.BIN
 	$(EMU) --mcx32sd --sd build/sd-voice --type 'LOADM"SAY"\nEXEC\n'
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice
+SP0256SRC := SP0256_CTS256A-AL2/SP0256
+build/sp0256: $(wildcard $(SP0256SRC)/*.cpp $(SP0256SRC)/*.c $(SP0256SRC)/*.h) $(wildcard tools/sp0256shim/*) | build
+	gcc -O2 -c -include tools/sp0256shim/compat.h -Itools/sp0256shim -I$(SP0256SRC) $(SP0256SRC)/sp0256.c -o build/sp0256c.o
+	g++ -O2 -std=c++11 -include tools/sp0256shim/compat.h -Itools/sp0256shim -I$(SP0256SRC) \
+	    $(filter-out %/Win32Audio.cpp,$(wildcard $(SP0256SRC)/*.cpp)) tools/sp0256shim/stub_audio.cpp build/sp0256c.o -o $@
+
+allophones: build/sp0256
+	mkdir -p allophones_wav
+	for i in $$(seq 0 63); do \
+	    printf "\\$$(printf '%03o' "$$i")" | build/sp0256 -mAL2 -b -i- -w"allophones_wav/$$(printf '%02X' "$$i").wav" >/dev/null; \
+	done
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones
