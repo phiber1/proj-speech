@@ -162,6 +162,8 @@ def tv(levels_at, total, over=4):
     out = []
     step = CLOCK / fs
     for k, s in enumerate(levels_at(step, int(total / step))):
+        if k == 0:
+            z[0] = s                        # (the speaker at its first level for long before: no step)
         hp = s - z[0] + hpa * z[1]
         z[0], z[1] = s, hp
         z[2] += dea * (hp - z[2])

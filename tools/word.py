@@ -39,7 +39,7 @@ HH_BW = (200, 250, 300)                 # its formants' bandwidths (the EH's, wi
 HH_AMP = 0.3                            # its peak, against the vowel's
 GRID = 0.035                            # formants this near (a fraction) share a stored period
 SIL = 2                                 # silence's segments before and after
-RAMP_S = 0.04                           # the ramps from rest (speaker off) to silence's middle and back
+END_N = 4                               # the last periods, played as one segment (the speaker's ramp to rest under them)
 
 BASES, NOISE = {}, {}
 
@@ -109,6 +109,32 @@ def breath():
     return y
 
 
+def harmonics(base):
+    nb = len(base)
+    return [sum(x * cmath.exp(-2j * math.pi * q * i / nb) for i, x in enumerate(base)) / nb for q in range(1, nb // 2)]
+
+
+def voice_samples(entries, nbytes):
+    """the voice of these periods (codebook entries, cut for their pitch) at
+    6 kHz, as one stretch nbytes long (the control routine's time between
+    them now data)"""
+    P, rb = mk.period_cycles(), sum(mk.ROUT)
+    spans, t = [], 0
+    for k, sk in entries:
+        ln = (mk.NBYTES - sk) * rb + mk.CTL
+        spans.append((t, t + ln, harmonics(BASES[k]), sk * rb))
+        t += ln
+    out, j = [], 0
+    for i in range(int((nbytes * rb + mk.CTL) / m.CPS)):
+        tc = i * m.CPS
+        while j < len(spans) - 1 and spans[j][1] <= tc:
+            j += 1
+        t0, t1, hm, tau = spans[j]
+        tt = tc - t0 + tau
+        out.append(sum(2 * (Z * cmath.exp(2j * math.pi * q * tt / P)).real for q, Z in enumerate(hm, 1)) if tc < t1 else 0.0)
+    return out
+
+
 def ideal(periods, play, path):
     P, rb = mk.period_cycles(), sum(mk.ROUT)
     harm = {}
@@ -145,27 +171,35 @@ def main():
     hh = breath()
     nbh = int(len(hh) * m.CPS / sum(mk.ROUT))
     NOISE["HH"] = hh
-    periods["HH"] = mk.chunks(mk.segment_bits(shape, hh, nbh))
     for k in dict.fromkeys(k for k, _ in plan):
         fm, amp = formants_of(k)
         bits = mk.steady_bits(shape, fm, amp, key=k)[0]
         BASES[k] = mk.BASES[k]
         periods[k] = mk.chunks(bits)
     periods["--"] = mk.chunks(mk.steady_bits(shape, None)[0])
-    # the ramps: the speaker's mean eased from rest (off, -1) to silence's
-    # (its idle chunk's: on 18 cycles of 37) and back, slowly (raised cosine):
-    # a step there would be a click
+    # the speaker eased from rest (off, -1) to silence's middle (its idle
+    # chunk's mean) and back, slowly (raised cosine: a step there would be
+    # a click), UNDER the sound, which masks the ramp's own 1-bit noise (a
+    # bare ramp is a "shick"): in under the breath, out under the last
+    # periods' fade (one segment of them)
     mid = (2 * sum(h for h, b in zip(mk.ROUT, f"{mk.IDLE:06b}") if b == "1") - sum(mk.ROUT)) / sum(mk.ROUT)
-    nr = int(RAMP_S * m.CLOCK / sum(mk.ROUT))
-    nrs = int(nr * sum(mk.ROUT) / m.CPS)
-    up = [-1 + (mid + 1) * (0.5 - 0.5 * math.cos(math.pi * min(1, i / (nrs - 20)))) for i in range(nrs)]
-    periods["RI"] = mk.chunks(mk.segment_bits(shape, up, nr, exact=True))
-    periods["RO"] = mk.chunks(mk.segment_bits(shape, up[::-1], nr, exact=True))
-    play = ([("RI", 0)] + [("--", 0)] * SIL + [("HH", 0)] + plan + [("--", 0)] * SIL + [("RO", 0)])
+
+    def ramp(n, a, b):
+        return [a + (b - a) * (0.5 - 0.5 * math.cos(math.pi * min(1.0, i / (0.85 * n)))) for i in range(n)]
+
+    up = ramp(len(hh), -1.0, mid)
+    periods["HH"] = mk.chunks(mk.segment_bits(shape, [mk.SCALE * v + d for v, d in zip(hh, up)], nbh, exact=True))
+    tail = plan[-END_N:]
+    nbe = sum(mk.NBYTES - sk for _, sk in tail) + (len(tail) - 1) * mk.CTL // sum(mk.ROUT)
+    voice = voice_samples(tail, nbe)
+    NOISE["END"] = voice
+    down = ramp(len(voice), mid, -1.0)
+    periods["END"] = mk.chunks(mk.segment_bits(shape, [mk.SCALE * v + d for v, d in zip(voice, down)], nbe, exact=True))
+    play = [("HH", 0)] + plan[:-END_N] + [("END", 0)]
     mk.program(periods, play, asm, tl)
     ideal(periods, play, tl.replace(".tl", "_ideal.f32"))
     used = sum(len(v) + 1 for v in periods.values())
-    print(f"HELLO: {len(plan)} voiced periods from {len(periods) - 4} stored, the breath {nbh} bytes; "
+    print(f"HELLO: {len(plan)} voiced periods from {len(periods) - 3} stored, the breath {nbh} bytes; "
           f"{used} bytes of sound, the play list {2 * len(play)} bytes")
 
 
