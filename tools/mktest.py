@@ -29,7 +29,8 @@ import model as m                                   # noqa: E402
 PAGE0 = 0x60            # the routines' pages: $60-$9F
 ESC = 0xA0              # the control routine's page
 ESC_END = 0xA1          # the end routine's: a final segment's last byte (the speaker off, back to BASIC)
-DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA200, 0xAC00)]   # the periods: these regions (the text screen
+DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA200, 0xAC00)] + \
+       [(0x6000 + 256 * v + 27, 0x6100 + 256 * v) for v in range(64)]   # the sounds: these regions (the text screen
                         # before, the code, the routines between; BASIC and the BIOS above)
 CODE = 0x5000           # the setup, the play list
 MODE = 0x00             # the VDG's mode bits (text)
@@ -43,16 +44,17 @@ ROUT = [4, 4, 4, 14, 4, 7]  # a routine's bits: cycles from each write to the ne
 # buzz at the period's rate that's left, -41 dB under the vowels)
 CTL_BITS = [(11, 0), (7, 1), (7, 1), (8, 0), (12, 0), (7, 1), (4, 1), (12, 1), (6, 0)]
 CTL = sum(c for c, _ in CTL_BITS)     # (cycles it adds to a period: 74, the last data bit to the next segment's first, less a byte's 7)
-NBYTES = 282            # a period's data bytes: 282 x 37 + 74 = 10508 cycles (85.16 Hz: the lowest pitch;
-                        # higher ones start later in it, skipping some of the quiet before the pulse)
+NBYTES = 228            # a period's data bytes: 228 x 37 + 74 = 8510 cycles (105.16 Hz: the lowest pitch;
+                        # higher ones start later in it, skipping some of the quiet before the pulse);
+                        # with its escape, 229: it fits in a routine page's rest (27 bytes the routine's)
 IDLE = 0b000110         # silence: this chunk repeated (a tone only at 24.2 kHz and up)
 REPS = 45               # each vowel's periods (0.45 s)
 GAP = 8                 # silence's segments between vowels (0.08 s)
-PRE_MIN = 26            # a vowel's period: the fewest samples its start must lead the glottal pulse
-                        # (room to skip: 130 Hz starts 98 bytes, 24.3 samples, in)
-PRE_MAX = 50            # ... and the most
+PRE_MIN = 14            # a vowel's period: the fewest samples its start must lead the glottal pulse
+                        # (room to skip: 135 Hz starts 51 bytes, 12.7 samples, in)
+PRE_MAX = 40            # ... and the most
 OPENING = 33            # the glottal pulse's open phase (samples: 60% of a 110 Hz period)
-F_HI, F_LO = 130, 95    # each vowel's pitch, falling from F_HI to F_LO (Hz)
+F_HI, F_LO = 135, 108    # each vowel's pitch, falling from F_HI to F_LO (Hz)
 SEARCH = 32             # the encoder's paths kept (M)
 DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
 SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (linear)
@@ -318,9 +320,9 @@ def program(periods, play, asm, tl, final=None):
     names = list(periods)
     addr = {}
     regions = [list(r) for r in DATA]
-    for n in names:                     # (each segment whole in one of the regions)
-        ln = len(periods[n]) + 1
-        r = next(r for r in regions if r[1] - r[0] >= ln)
+    for n in sorted(names, key=lambda n: -len(periods[n])):   # (each segment whole in one of the
+        ln = len(periods[n]) + 1                              # ... regions: the biggest first)
+        r = min((r for r in regions if r[1] - r[0] >= ln), key=lambda r: r[1] - r[0])
         addr[n] = r[0]
         r[0] += ln
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",

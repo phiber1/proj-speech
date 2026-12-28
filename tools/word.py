@@ -31,7 +31,7 @@ VOICED = [(EH, EH, 1.0, 0.12, 1),       # EH
           (L_, L_, 0.6, 0.06, 1),       # L
           (L_, OW0, 0.8, 0.05, 3),      # out of it
           (OW0, OW1, 1.0, 0.22, 4)]     # OW, gliding
-F_START, F_END = 125, 95                # the pitch, falling through the word (Hz)
+F_START, F_END = 132, 108                # the pitch, falling through the word (Hz)
 ONSET = [0.45, 0.75]                    # the first periods' loudness (the rest as their part's)
 FADE = [0.75, 0.5, 0.3]                 # the last periods'
 HH_S = 0.07                             # the breath's seconds
