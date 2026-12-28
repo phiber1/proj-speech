@@ -6,9 +6,12 @@
 #   make word       the first word (HELLO): built, played headless, compared (WAVs in build/word/)
 #   make run-word   the word in the emulator
 #   make phrase     SPEAK AND SPELL (WAVs in build/phrase/); make run-phrase
+#   make voice      the whole inventory and the reference engine's test sentences: the card
+#                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
 #
 # Public domain (Unlicense).
 VMC10   ?= $(HOME)/vmc10-linux
+ENGINE  ?= $(HOME)/mc10-game-engine
 EMU     ?= $(VMC10)/vmc10
 NICE    := nice -n 19
 CC      ?= cc
@@ -77,4 +80,26 @@ phrase: build/phrase.raw
 run-phrase: build/phrase.raw
 	$(EMU) --mcx32sd --load build/phrase.raw@4200 --type 'EXEC 20480\n'
 
-.PHONY: all vstest run word run-word phrase run-phrase
+build/p2decb: $(ENGINE)/tools/p2decb.c | build
+	$(CC) -O2 -Wall -o $@ $<
+
+build/voice.asm build/voice.tl: tools/voice.py tools/phrase.py tools/mktest.py tools/model.py build/shape build/polish
+	$(NICE) python3 tools/voice.py build/shape build/voice.asm build/voice.tl 2>/dev/null
+
+build/voice.p: build/voice.asm
+	cd build && asl -q -L -U voice.asm
+
+build/sd-voice/SAY.BIN: build/voice.p build/p2decb
+	mkdir -p build/sd-voice
+	build/p2decb $< $@ 0400 0400-1FFF 4200-AEFF
+
+voice: build/sd-voice/SAY.BIN
+	mkdir -p build/voice
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-voice \
+	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:700 >/dev/null
+	$(NICE) python3 tools/vstest.py build/voice.tl build/voice/vm.raw build/voice
+
+run-voice: build/sd-voice/SAY.BIN
+	$(EMU) --mcx32sd --sd build/sd-voice --type 'LOADM"SAY"\nEXEC\n'
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice

@@ -29,8 +29,10 @@ import model as m                                   # noqa: E402
 PAGE0 = 0x60            # the routines' pages: $60-$9F
 ESC = 0xA0              # the control routine's page
 ESC_END = 0xA1          # the end routine's: a final segment's last byte (the speaker off, back to BASIC)
-DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA200, 0xAC00)] + \
-       [(0x6000 + 256 * v + 27, 0x6100 + 256 * v) for v in range(64)]   # the sounds: these regions (the text screen
+DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA200, 0xAF00)] + \
+       [(0xA000 + 72, 0xA100), (0xA100 + 16, 0xA200)] + \
+       [(0x6000 + 256 * v + 27, 0x6100 + 256 * v) for v in range(64)]   # the sounds: these regions (the text screen;
+                        # the control and end routines' pages' rests
                         # before, the code, the routines between; BASIC and the BIOS above)
 CODE = 0x5000           # the setup, the play list
 MODE = 0x00             # the VDG's mode bits (text)
@@ -189,7 +191,8 @@ def placed(shape, vowel, amp=1.0):
     pulse, the loudest and fastest part, would leave an error there every
     period: a buzz on the open vowels)"""
     nper = period_cycles() / m.CPS
-    base = [v * amp for v in m.period(vowel, round(nper), opening=OPENING)]
+    raw = vowel(round(nper)) if callable(vowel) else m.period(vowel, round(nper), opening=OPENING)
+    base = [v * amp for v in raw]       # (vowel: a name, formants, or a maker of the period's samples)
     pat = ",".join(period_pattern())
     best = None
     for pre in range(PRE_MIN, PRE_MAX + 1, 2):
@@ -313,7 +316,7 @@ def main():
           f"pitch {F_HI}-{F_LO} Hz by skipping")
 
 
-def program(periods, play, asm, tl, final=None):
+def program(periods, play, asm, tl, final=None, code=None, data=None):
     """the program (asm) and its timeline (tl): periods, {name: data chunks},
     each a segment of the regions (the escape after it); play, [(name,
     bytes skipped at its start)] in order.  final: the name of a segment
@@ -321,7 +324,7 @@ def program(periods, play, asm, tl, final=None):
     routine's bits after the last sound, which would tick from rest)"""
     names = list(periods)
     addr = {}
-    regions = [list(r) for r in DATA]
+    regions = [list(r) for r in (data or DATA)]
     for n in sorted(names, key=lambda n: -len(periods[n])):   # (each segment whole in one of the
         ln = len(periods[n]) + 1                              # ... regions: the biggest first)
         r = min((r for r in regions if r[1] - r[0] >= ln), key=lambda r: r[1] - r[0])
@@ -329,7 +332,7 @@ def program(periods, play, asm, tl, final=None):
         r[0] += ln
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
-    L += [f"                org     ${CODE:04X}",
+    L += [f"                org     ${code or CODE:04X}",
           "start:          tpa",           # (BASIC's state kept: its interrupt mask, its
           "                psha",          # ... stack, the direct page bytes we borrow)
           "                sts     savesp",
