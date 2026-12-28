@@ -64,6 +64,19 @@ FADE = [0.75, 0.5, 0.3]         # the last periods' loudness
 END_N, END_BRIDGE = 2, 0.008    # the last periods as one segment, the speaker's drop to rest in its last 8 ms
 S_FADE = 0.02                   # the first S's fade in (the speaker's mean rises with it)
 
+# variants (environment, for comparing what the memory budget costs):
+#   PHRASE_HIGH=1      a higher voice: stored periods 191 bytes (125 Hz), pitch x1.2
+#   PHRASE_STEPS=N     a glide's stored steps (default 3)
+#   PHRASE_RESTRICT=1  the inventory's limits: a sound's loudness only full or soft (0.55),
+#                      the S's hiss 40 ms stored, repeated from random places
+HIGH = os.environ.get("PHRASE_HIGH") == "1"
+STEPS = int(os.environ.get("PHRASE_STEPS", STEPS))
+RESTRICT = os.environ.get("PHRASE_RESTRICT") == "1"
+F0X = 1.2 if HIGH else 1.0
+if HIGH:
+    mk.NBYTES, mk.PRE_MIN, mk.PRE_MAX, mk.F_HI, mk.OPENING = 191, 10, 34, 155, 27
+LOOP_S = 0.04                   # (restricted: the hiss's stored seconds)
+
 BASES, NOISE = {}, {}
 
 
@@ -113,14 +126,17 @@ def voiced_plan(sounds, frm, to, f0a, f0b, onset, fade):
             fm, a = lerp(keys[j][1], keys[j + 1][1], u), keys[j][2] + (keys[j + 1][2] - keys[j][2]) * u
         else:
             fm, a = keys[j][1], keys[j][2]
+        if RESTRICT:                    # (full or soft only: against the louder of its neighbors)
+            full = max(keys[j][2], keys[min(j + 1, len(keys) - 1)][2])
+            a = full if a >= 0.8 * full else 0.55 * full
         out.append([fm, a, mk.NBYTES - nb])
         t += (nb * rb + mk.CTL) / m.CLOCK
     if onset:
         for i, g in enumerate(ONSET):
-            out[i][1] *= g
+            out[i][1] *= 0.55 if RESTRICT and g < 0.8 else (1.0 if RESTRICT else g)
     if fade:
         for i, g in enumerate(FADE):
-            out[-len(FADE) + i][1] *= g
+            out[-len(FADE) + i][1] *= 0.55 if RESTRICT else g
     return [(key_of(fm, a), sk) for fm, a, sk in out]
 
 
@@ -241,15 +257,20 @@ def main():
     shape, asm, tl = sys.argv[1:4]
     rb = sum(mk.ROUT)
     periods, play = {}, []
+    script = SCRIPT
+    if RESTRICT:                        # (the S's: the first piece S_IN, the rest pieces of the loop S)
+        script = [("noise", "S_IN" if i == 0 else "S", e[2]) if e[0] == "noise" and e[1].startswith("S") else e
+                  for i, e in enumerate(SCRIPT)]
     lengths = {}                        # (each noise's bytes as stored: its first, longest use)
-    for e in SCRIPT:
+    for e in script:
         if e[0] == "noise" and e[1] not in lengths:
-            lengths[e[1]] = max(int(x[2] * m.CLOCK / rb) for x in SCRIPT if x[0] == "noise" and x[1] == e[1])
+            secs = LOOP_S if RESTRICT and e[1].startswith("S") else max(x[2] for x in script if x[0] == "noise" and x[1] == e[1])
+            lengths[e[1]] = int(secs * m.CLOCK / rb)
     mid = (2 * sum(h for h, b in zip(mk.ROUT, f"{mk.IDLE:06b}") if b == "1") - rb) / rb
     for name, nb in lengths.items():
         x = noise(name, nb * rb / m.CLOCK)
         NOISE[name] = (FS_N, x)
-        if name == SCRIPT[0][1]:        # (the phrase's first sound: the speaker's mean rises with its fade in)
+        if name == script[0][1]:        # (the phrase's first sound: the speaker's mean rises with its fade in)
             e_in = [0.5 - 0.5 * math.cos(math.pi * min(1.0, i / (S_FADE * FS_N))) for i in range(len(x))]
             target = [(e - 1) + mk.SCALE * v for v, e in zip(x, e_in)]
             periods[name] = mk.chunks(mk.segment_bits(shape, target, nb, exact=True, fs=FS_N))
@@ -257,15 +278,25 @@ def main():
             periods[name] = mk.chunks(mk.segment_bits(shape, x, nb, fs=FS_N))
     periods["--"] = mk.chunks(mk.steady_bits(shape, None)[0])
     plans = []
-    for i, e in enumerate(SCRIPT):
-        if e[0] == "noise":
+    rnd = random.Random(7)
+    for i, e in enumerate(script):
+        if e[0] == "noise" and RESTRICT and e[1].startswith("S"):
+            left = int(e[2] * m.CLOCK / rb)             # (pieces: the first S_IN whole, if it's that;
+            if e[1] == "S_IN":                         # ... then the loop from random places)
+                play.append(("S_IN", 0))
+                left -= lengths["S_IN"] + mk.CTL // rb
+            while left > 10:            # (a piece plays from a place in the loop to its end:
+                take = min(left, rnd.randrange(lengths["S"] // 2, lengths["S"]))   # ... its length at random)
+                play.append(("S", lengths["S"] - take))
+                left -= take + mk.CTL // rb
+        elif e[0] == "noise":
             play.append((e[1], lengths[e[1]] - int(e[2] * m.CLOCK / rb)))
         elif e[0] == "sil":
             play += silence(e[1])
         else:
             _, sounds, frm, to, f0a, f0b = e
-            last = i == len(SCRIPT) - 1
-            plan = voiced_plan(sounds, frm, to, f0a, f0b, onset=frm is None, fade=last)
+            last = i == len(script) - 1
+            plan = voiced_plan(sounds, frm, to, f0a * F0X, f0b * F0X, onset=frm is None, fade=last)
             plans.append(plan)
             play += plan
     for k in dict.fromkeys(k for p in plans for k, _ in p):
