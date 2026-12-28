@@ -39,7 +39,9 @@ HH_BW = (200, 250, 300)                 # its formants' bandwidths (the EH's, wi
 HH_AMP = 0.3                            # its peak, against the vowel's
 GRID = 0.035                            # formants this near (a fraction) share a stored period
 SIL = 2                                 # silence's segments before and after
-END_N = 4                               # the last periods, played as one segment (the speaker's ramp to rest under them)
+HH_FADE = 0.02                          # the breath's fade in (the speaker's mean rises with it)
+END_BRIDGE = 0.008                      # the bridge to rest at the end: the last 8 ms, the voice and the mean falling together
+END_N = 2                               # the last periods, played as one segment (the bridge to rest in it)
 
 BASES, NOISE = {}, {}
 
@@ -177,24 +179,25 @@ def main():
         BASES[k] = mk.BASES[k]
         periods[k] = mk.chunks(bits)
     periods["--"] = mk.chunks(mk.steady_bits(shape, None)[0])
-    # the speaker eased from rest (off, -1) to silence's middle (its idle
-    # chunk's mean) and back, slowly (raised cosine: a step there would be
-    # a click), UNDER the sound, which masks the ramp's own 1-bit noise (a
-    # bare ramp is a "shick"): in under the breath, out under the last
-    # periods' fade (one segment of them)
-    mid = (2 * sum(h for h, b in zip(mk.ROUT, f"{mk.IDLE:06b}") if b == "1") - sum(mk.ROUT)) / sum(mk.ROUT)
+    # the speaker from rest (off, -1) to the middle and back as MCPHREAK's
+    # bridges did: its mean and the sound's loudness move TOGETHER (the
+    # target rest + e x (1 + sound), e the envelope), so the mean never
+    # moves bare (a bare ramp's own 1-bit noise is a "shick", a "zip"):
+    # in with the breath's fade in, out with the last periods' fade
+    def env(i, n, rise):
+        return 0.5 - 0.5 * math.cos(math.pi * min(1.0, i / rise))
 
-    def ramp(n, a, b):
-        return [a + (b - a) * (0.5 - 0.5 * math.cos(math.pi * min(1.0, i / (0.85 * n)))) for i in range(n)]
-
-    up = ramp(len(hh), -1.0, mid)
-    periods["HH"] = mk.chunks(mk.segment_bits(shape, [mk.SCALE * v + d for v, d in zip(hh, up)], nbh, exact=True))
+    rise = int(HH_FADE * m.FS)
+    e_in = [env(i, len(hh), rise) for i in range(len(hh))]
+    periods["HH"] = mk.chunks(mk.segment_bits(shape, [(e - 1) + mk.SCALE * v for v, e in zip(hh, e_in)], nbh, exact=True))
     tail = plan[-END_N:]
     nbe = sum(mk.NBYTES - sk for _, sk in tail) + (len(tail) - 1) * mk.CTL // sum(mk.ROUT)
     voice = voice_samples(tail, nbe)
-    NOISE["END"] = voice
-    down = ramp(len(voice), mid, -1.0)
-    periods["END"] = mk.chunks(mk.segment_bits(shape, [mk.SCALE * v + d for v, d in zip(voice, down)], nbe, exact=True))
+    n, br = len(voice), int(END_BRIDGE * m.FS)
+    e_out = [0.5 + 0.5 * math.cos(math.pi * min(1.0, max(0.0, (i - (n - br)) / br))) for i in range(n)]
+    v_out = [v * e for v, e in zip(voice, e_out)]
+    NOISE["END"] = v_out
+    periods["END"] = mk.chunks(mk.segment_bits(shape, [(e - 1) + mk.SCALE * v for v, e in zip(v_out, e_out)], nbe, exact=True))
     play = [("HH", 0)] + plan[:-END_N] + [("END", 0)]
     mk.program(periods, play, asm, tl)
     ideal(periods, play, tl.replace(".tl", "_ideal.f32"))
