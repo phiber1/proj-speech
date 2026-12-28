@@ -189,6 +189,87 @@ def held(samples):
     return gen
 
 
+def upsample(samples, k, taps=16):
+    """the 6 kHz samples at k times the rate: windowed-sinc interpolation
+    (offline: no images of the voice at 6 kHz and up, as a held DAC has)"""
+    out = []
+    n = len(samples)
+    for i in range(n * k):
+        t = i / k
+        c = int(t)
+        acc = 0.0
+        for j in range(c - taps + 1, c + taps + 1):
+            if 0 <= j < n:
+                x = t - j
+                w = 0.5 + 0.5 * math.cos(math.pi * x / taps)
+                acc += samples[j] * (1.0 if x == 0 else math.sin(math.pi * x) / (math.pi * x)) * w
+        out.append(acc)
+    return out
+
+
+def shape(x, order, scale=0.55):
+    """an offline sigma-delta: x (-1..1, at the bit rate) to bits, the error
+    fed back through (1 - z^-1)^order (the noise pushed up, out of the
+    voice's band), its error clamped (stable)"""
+    taps = {1: [1], 2: [2, -1], 3: [3, -3, 1]}[order]
+    e = [0.0] * len(taps)
+    bits = []
+    for v in x:
+        u = v * scale + sum(t * ei for t, ei in zip(taps, e))
+        b = 1 if u >= 0 else 0
+        err = u - (1.0 if b else -1.0)
+        err = max(-1.5, min(1.5, err))
+        e = [err] + e[:-1]
+        bits.append(b)
+    return bits
+
+
+def edges_bits(bits, k):
+    """a bit stream, k bits a sample, each at its time"""
+    return [(i * CPS / k, b) for i, b in enumerate(bits)]
+
+
+def held_float(x, k):
+    """the reference: the voice itself (interpolated, unquantized)"""
+    def gen(step, nbins):
+        for b in range(nbins):
+            i = min(len(x) - 1, int(b * step / (CPS / k)))
+            yield x[i] * 0.55
+    return gen
+
+
+def biquads(x, f, kind, fs=OUT):
+    """x through a 4th-order Butterworth (two biquads), low- or high-pass"""
+    K = math.tan(math.pi * f / fs)
+    for q in range(2):
+        Q = 1 / (2 * math.cos(math.pi * (2 * q + 1) / 8))
+        n = 1 / (1 + K / Q + K * K)
+        if kind == "lp":
+            b0, b1, b2 = K * K * n, 2 * K * K * n, K * K * n
+        else:
+            b0, b1, b2 = n, -2 * n, n
+        a1, a2 = 2 * (K * K - 1) * n, (1 - K / Q + K * K) * n
+        w1 = w2 = 0.0
+        y = []
+        for v in x:
+            o = b0 * v + w1
+            w1 = b1 * v - a1 * o + w2
+            w2 = b2 * v - a2 * o
+            y.append(o)
+        x = y
+    return x
+
+
+def band_snr(ref, y, lo=150, hi=3400):
+    """the output against the reference in the voice's band (both through
+    the same 4th-order band filter, the output's gain matched): SNR, dB"""
+    r = biquads(biquads(ref, hi, "lp"), lo, "hp")
+    o = biquads(biquads(y, hi, "lp"), lo, "hp")
+    g = sum(a * b for a, b in zip(r, o)) / sum(b * b for b in o)
+    err = sum((a - g * b) ** 2 for a, b in zip(r, o))
+    return 10 * math.log10(sum(a * a for a in r) / err)
+
+
 def wav(path, x, gain):
     with open(path, "wb") as f:
         data = b"".join(struct.pack("<h", max(-32767, min(32767, int(v * gain)))) for v in x)
@@ -201,11 +282,19 @@ def main():
     os.makedirs(d, exist_ok=True)
     s = utterance()
     total = len(s) * CPS
-    for name, gen in (("ideal", held(s)), ("pwm", averaged(edges_pwm(s))),
-                      ("sd4", averaged(edges_sd(s, 4))), ("sd2", averaged(edges_sd(s, 2)))):
+    x8 = upsample(s, 8)
+    ref = tv(held_float(x8, 8), total)
+    wav(os.path.join(d, "ref.wav"), ref, 12000 / 0.55)
+    runs = [("ideal", held(s)), ("sd4", averaged(edges_sd(s, 4)))]
+    for k in (8, 12):
+        xk = x8 if k == 8 else upsample(s, k)
+        for order in (1, 2, 3):
+            for sc in (0.55, 0.35):
+                runs.append((f"ns{k}o{order}s{int(sc*100)}", averaged(edges_bits(shape(xk, order, sc), k))))
+    for name, gen in runs:
         x = tv(gen, total)
         wav(os.path.join(d, name + ".wav"), x, 12000)
-        print(name, f"{len(x) / OUT:.1f} s")
+        print(f"{name:7s} band SNR {band_snr(ref, x):5.1f} dB")
 
 
 if __name__ == "__main__":
