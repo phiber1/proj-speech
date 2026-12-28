@@ -38,7 +38,8 @@ HH_S = 0.07                             # the breath's seconds
 HH_BW = (200, 250, 300)                 # its formants' bandwidths (the EH's, wider)
 HH_AMP = 0.3                            # its peak, against the vowel's
 GRID = 0.035                            # formants this near (a fraction) share a stored period
-SIL = 6                                 # silence's segments before and after
+SIL = 2                                 # silence's segments before and after
+RAMP_S = 0.04                           # the ramps from rest (speaker off) to silence's middle and back
 
 BASES, NOISE = {}, {}
 
@@ -151,11 +152,20 @@ def main():
         BASES[k] = mk.BASES[k]
         periods[k] = mk.chunks(bits)
     periods["--"] = mk.chunks(mk.steady_bits(shape, None)[0])
-    play = [("--", 0)] * SIL + [("HH", 0)] + plan + [("--", 0)] * SIL
+    # the ramps: the speaker's mean eased from rest (off, -1) to silence's
+    # (its idle chunk's: on 18 cycles of 37) and back, slowly (raised cosine):
+    # a step there would be a click
+    mid = (2 * sum(h for h, b in zip(mk.ROUT, f"{mk.IDLE:06b}") if b == "1") - sum(mk.ROUT)) / sum(mk.ROUT)
+    nr = int(RAMP_S * m.CLOCK / sum(mk.ROUT))
+    nrs = int(nr * sum(mk.ROUT) / m.CPS)
+    up = [-1 + (mid + 1) * (0.5 - 0.5 * math.cos(math.pi * min(1, i / (nrs - 20)))) for i in range(nrs)]
+    periods["RI"] = mk.chunks(mk.segment_bits(shape, up, nr, exact=True))
+    periods["RO"] = mk.chunks(mk.segment_bits(shape, up[::-1], nr, exact=True))
+    play = ([("RI", 0)] + [("--", 0)] * SIL + [("HH", 0)] + plan + [("--", 0)] * SIL + [("RO", 0)])
     mk.program(periods, play, asm, tl)
     ideal(periods, play, tl.replace(".tl", "_ideal.f32"))
     used = sum(len(v) + 1 for v in periods.values())
-    print(f"HELLO: {len(plan)} voiced periods from {len(periods) - 2} stored, the breath {nbh} bytes; "
+    print(f"HELLO: {len(plan)} voiced periods from {len(periods) - 4} stored, the breath {nbh} bytes; "
           f"{used} bytes of sound, the play list {2 * len(play)} bytes")
 
 

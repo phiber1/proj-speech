@@ -231,16 +231,17 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 [got[(1, d)] for d in range(nd - window, nd)])
     return data
 
-def segment_bits(shape, x6, nbytes):
+def segment_bits(shape, x6, nbytes, exact=False):
     """a segment played once (not looped: a noise, say): x6, the target at
     6 kHz from its start, as nbytes of data, the control routine's bits
-    after them (fixed)"""
+    after them (fixed).  exact: x6 at the speaker's own scale (-1 off, +1
+    on), not SCALE's (a ramp from rest), held at its last value past its end"""
     pat = [str(c) for c in ROUT * nbytes]
     pat[-1] = str(CTL_BITS[0][0])
     pat += [f"{CTL_BITS[i + 1][0] if i + 1 < len(CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(CTL_BITS)]
     need = int((nbytes * sum(ROUT) + CTL) / m.CPS) + 2
-    x = (list(x6) + [0.0] * need)[:need]
-    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
+    x = (list(x6) + [x6[-1] if exact else 0.0] * need)[:need]
+    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", "1" if exact else str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
                          input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True).stdout
     return [b - 48 for b in out][:nbytes * 6]
 
@@ -318,12 +319,15 @@ def program(periods, play, asm, tl):
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",
-          "start:          sei",
-          "                ldx     #plist-2",
+          "start:          sei",           # (straight into the first segment: no control
+          "                ldx     #plist",  # ... routine's bits before it, from rest)
           "                stx     seqp",
+          f"                lds     #${addr[play[0][0]] + play[0][1] - 1:04X}",
           f"                ldaa    #${MODE | 0x80:02X}",
+          "                pulb",
+          "                stab    js+1",
           f"                ldab    #${MODE:02X}",
-          f"                jmp     ${ESC:02X}00",
+          "js:             jmp     $0000",
           "plist:"]
     for k in range(0, len(play), 8):
         L.append("                fdb     " + ",".join(f"${addr[n] + sk:04X}" for n, sk in play[k:k + 8]))
@@ -361,7 +365,8 @@ def program(periods, play, asm, tl):
           f"                ldab    #${MODE:02X}",
           f"                {st[8]}    $BFFF",
           "jc:             jmp     $0000",
-          "done:           bra     done"]
+          "done:           stab    $BFFF",   # (the speaker off: at rest, as before)
+          "dl:             bra     dl"]
     for n in names:
         L += [f"                org     ${addr[n]:04X}",
               ]
