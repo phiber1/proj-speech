@@ -93,8 +93,8 @@ def inventory():
         inv[d + "_m"] = ("period", (ph.lerp(VOWELS[a], VOWELS[b], 0.5), 1.0))
     for s, (fm, amp) in SONOR.items():
         inv[s] = ("period", (fm, amp))
-    for s, (fm, fc) in VFRIC.items():
-        inv[s] = ("vfric", (fm, fc))
+    for s, spec in VFRIC.items():
+        inv[s] = ("vfric", spec)
     for s, secs in HISS.items():
         inv[s] = ("loop", secs)
     for b in ("P", "T", "K"):
