@@ -50,6 +50,8 @@ SEARCH = 32             # the encoder's paths kept (M)
 DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
 SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (linear)
 SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
+POLISH = os.environ.get("POLISH", "build/polish")   # the periodic polish ('' : none)
+PSHELF = 0              # its extra weight above 3.4 kHz
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
 FREE = 0              # silence: the last bits before the control routine the search may choose
@@ -96,7 +98,8 @@ def steady_bits(shape, vowel):
     the search (to balance it out); one variant"""
     nper = period_cycles() / m.CPS
     reps = max(8, 3 * VARIANTS + 5)
-    x = resampled(placed(shape, vowel), nper, reps) if vowel else [0.0] * int(nper * reps)
+    base = placed(shape, vowel) if vowel else None
+    x = resampled(base, nper, reps) if vowel else [0.0] * int(nper * reps)
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
@@ -104,12 +107,43 @@ def steady_bits(shape, vowel):
                          input=raw, capture_output=True, check=True).stdout
     bits = [b - 48 for b in out]
     per, nd = len(pat), NBYTES * 6
-    k = VARIANTS if vowel else 1
+    k = VARIANTS if vowel and not POLISH else 1
     data = sum((bits[r * per:r * per + nd] for r in range(4, 4 + k)), [])
-    if vowel:
+    if vowel and POLISH:
+        data = polished(base, data)
+    elif vowel:
         x3 = x[:int(nper * 3 * k) + 1]
         data = seamless(shape, pat * k, x3, data)
     return [data[i * nd:(i + 1) * nd] for i in range(k)]
+
+
+def polished(base, data):
+    """the period's bits polished knowing the period repeats (tools/polish.c,
+    as MCPHREAK's sine loops were): each harmonic's error up to 20 kHz,
+    weighed as heard, made least by single flips and neighbor swaps; the
+    control routine's bits fixed"""
+    pat = period_pattern()
+    nb = len(base)
+    X = []
+    for k in range(1, nb // 2):
+        z = sum(v * complex(math.cos(2 * math.pi * k * i / nb), -math.sin(2 * math.pi * k * i / nb))
+                for i, v in enumerate(base)) / nb
+        X.append(z * SCALE)
+    lines = [f"{len(pat)} {period_cycles()} {len(X)}"]
+    d = 0
+    for e in pat:
+        if ":" in e:
+            c, b = e.split(":")
+            lines.append(f"{c} 1 {b}")
+        else:
+            lines.append(f"{e} 0 {data[d]}")
+            d += 1
+    lines += [f"{z.real:.9g} {z.imag:.9g}" for z in X]
+    r = subprocess.run([POLISH, "20000", str(PSHELF)], input="\n".join(lines) + "\n", capture_output=True,
+                       text=True, check=True)
+    sys.stderr.write(r.stderr)
+    bits = [int(ch) for ch in r.stdout.strip()]
+    return [b for b, e in zip(bits, pat) if ":" not in e]
 
 def placed(shape, vowel):
     """the vowel's period started where the control routine's own bits do
@@ -184,7 +218,8 @@ def main():
         r[0] += NBYTES + 1
     play = []
     for v in order:
-        play += [f"{v}{i % VARIANTS}" for i in range(REPS)] + ["--"] * GAP
+        nv = sum(1 for n in periods if n[:-1] == v)
+        play += [f"{v}{i % nv}" for i in range(REPS)] + ["--"] * GAP
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",

@@ -18,7 +18,10 @@ build:
 build/shape: tools/shape.c | build
 	$(CC) -O2 -Wall -o $@ $< -lm
 
-build/test.asm build/test.tl: tools/mktest.py tools/model.py build/shape
+build/polish: tools/polish.c | build
+	$(CC) -O2 -Wall -o $@ $< -lm
+
+build/test.asm build/test.tl: tools/mktest.py tools/model.py build/shape build/polish
 	$(NICE) python3 tools/mktest.py build/shape build/test.asm build/test.tl
 
 build/test.p: build/test.asm
