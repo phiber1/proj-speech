@@ -99,7 +99,7 @@ def resampled(base, nper, nreps=8):
 BASES = {}                      # (each vowel's period as stored: for the ideal rendering)
 
 
-def steady_bits(shape, vowel):
+def steady_bits(shape, vowel, amp=1.0, key=None):
     """the vowel's period (None: silence) as the loop plays it over and
     over: VARIANTS of them, the bits of consecutive repeats once the
     encoder's state has settled (played in turn: the encoder's error
@@ -109,9 +109,9 @@ def steady_bits(shape, vowel):
     the search (to balance it out); one variant"""
     nper = period_cycles() / m.CPS
     reps = max(8, 3 * VARIANTS + 5)
-    base = placed(shape, vowel) if vowel else None
+    base = placed(shape, vowel, amp) if vowel else None
     if vowel:
-        BASES[vowel] = base
+        BASES[key or vowel] = base
     x = resampled(base, nper, reps) if vowel else [0.0] * int(nper * reps)
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
@@ -179,14 +179,14 @@ def polished(base, data):
     bits = [int(ch) for ch in r.stdout.strip()]
     return [b for b, e in zip(bits, pat) if ":" not in e]
 
-def placed(shape, vowel):
+def placed(shape, vowel, amp=1.0):
     """the vowel's period started where the control routine's own bits do
     least harm: of the starts up to PRE_MAX samples before the glottal
     pulse, the one the encoder gets closest with (its fixed bits on the
     pulse, the loudest and fastest part, would leave an error there every
     period: a buzz on the open vowels)"""
     nper = period_cycles() / m.CPS
-    base = m.period(vowel, round(nper), opening=OPENING)
+    base = [v * amp for v in m.period(vowel, round(nper), opening=OPENING)]
     pat = ",".join(period_pattern())
     best = None
     for pre in range(PRE_MIN, PRE_MAX + 1, 2):
@@ -231,6 +231,20 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 [got[(1, d)] for d in range(nd - window, nd)])
     return data
 
+def segment_bits(shape, x6, nbytes):
+    """a segment played once (not looped: a noise, say): x6, the target at
+    6 kHz from its start, as nbytes of data, the control routine's bits
+    after them (fixed)"""
+    pat = [str(c) for c in ROUT * nbytes]
+    pat[-1] = str(CTL_BITS[0][0])
+    pat += [f"{CTL_BITS[i + 1][0] if i + 1 < len(CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(CTL_BITS)]
+    need = int((nbytes * sum(ROUT) + CTL) / m.CPS) + 2
+    x = (list(x6) + [0.0] * need)[:need]
+    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
+                         input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True).stdout
+    return [b - 48 for b in out][:nbytes * 6]
+
+
 def chunks(bits):
     return [sum(bits[i + j] << (5 - j) for j in range(6)) for i in range(0, len(bits), 6)]
 
@@ -272,13 +286,6 @@ def main():
         for i, b in enumerate(steady_bits(shape, v)):
             periods[f"{v}{i}"] = chunks(b)
     periods["--"] = chunks(steady_bits(shape, None)[0])
-    names = list(periods)
-    addr = {}
-    regions = [list(r) for r in DATA]
-    for n in names:                     # (each segment whole in one of the regions)
-        r = next(r for r in regions if r[1] - r[0] >= NBYTES + 1)
-        addr[n] = r[0]
-        r[0] += NBYTES + 1
     play = []                           # (each: the segment, and the bytes skipped at its start)
     for v in order:
         nv = sum(1 for n in periods if n[:-1] == v)
@@ -290,6 +297,24 @@ def main():
             t += nb * sum(ROUT) + CTL
             i += 1
         play += [("--", 0)] * GAP
+    program(periods, play, asm, tl)
+    ideal(play, tl.replace(".tl", "_ideal.f32"))
+    print(f"{len(play)} segments, stored period {period_cycles()} cycles ({m.CLOCK / period_cycles():.2f} Hz), "
+          f"pitch {F_HI}-{F_LO} Hz by skipping")
+
+
+def program(periods, play, asm, tl):
+    """the program (asm) and its timeline (tl): periods, {name: data chunks},
+    each a segment of the regions (the escape after it); play, [(name,
+    bytes skipped at its start)] in order"""
+    names = list(periods)
+    addr = {}
+    regions = [list(r) for r in DATA]
+    for n in names:                     # (each segment whole in one of the regions)
+        ln = len(periods[n]) + 1
+        r = next(r for r in regions if r[1] - r[0] >= ln)
+        addr[n] = r[0]
+        r[0] += ln
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",
@@ -339,8 +364,9 @@ def main():
           "done:           bra     done"]
     for n in names:
         L += [f"                org     ${addr[n]:04X}",
-              "                fcb     " + ",".join(f"${PAGE0 + c:02X}" for c in periods[n][:NBYTES // 2])]
-        L += ["                fcb     " + ",".join(f"${PAGE0 + c:02X}" for c in periods[n][NBYTES // 2:]) + f",${ESC:02X}"]
+              ]
+        data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC:02X}"]
+        L += ["                fcb     " + ",".join(data[i:i + 32]) for i in range(0, len(data), 32)]
     open(asm, "w").write("\n".join(L) + "\n")
     # the timeline: each write's cycle (from the first routine's entry) and level
     with open(tl, "w") as f:
@@ -356,9 +382,6 @@ def main():
                 w += c
                 f.write(f"{w} {b}\n")
             t += CTL
-    ideal(play, tl.replace(".tl", "_ideal.f32"))
-    print(f"{len(play)} segments, stored period {period_cycles()} cycles ({m.CLOCK / period_cycles():.2f} Hz), "
-          f"pitch {F_HI}-{F_LO} Hz by skipping")
 
 
 if __name__ == "__main__":

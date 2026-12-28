@@ -64,7 +64,8 @@ def period(vowel, n=60, emph=True, opening=None):
     period; a voice's pulse doesn't stretch with a long period: a stored
     period meant for higher pitches too keeps a short one)"""
     src = glottal(n, opening / n if opening else 0.6)
-    res = [resonator(f, b) for f, b in zip(VOWELS[vowel], BW) if f < FS / 2]
+    fm = VOWELS[vowel] if isinstance(vowel, str) else vowel     # (a name, or the formants themselves)
+    res = [resonator(f, b) for f, b in zip(fm, BW) if f < FS / 2]
     state = [[0.0, 0.0] for _ in res]
     out = []
     for k in range(n * 40):                 # (till it's steady: the last period kept)
