@@ -73,6 +73,10 @@ S_FADE = 0.02                   # the first S's fade in (the speaker's mean rise
 HIGH = os.environ.get("PHRASE_HIGH") == "1"
 STEPS = int(os.environ.get("PHRASE_STEPS", STEPS))
 RESTRICT = os.environ.get("PHRASE_RESTRICT") == "1"
+BREATH = os.environ.get("PHRASE_BREATH") == "1"     # (generic bridges: a faint breath in before, out after)
+BREATH_S = 0.06                 # a breath's seconds
+BREATH_AMP = 0.18               # its peak, against a vowel's
+BREATH_EDGE = 0.04              # its part where the speaker's mean moves with its loudness
 F0X = 1.2 if HIGH else 1.0
 if HIGH:
     mk.NBYTES, mk.PRE_MIN, mk.PRE_MAX, mk.F_HI, mk.OPENING = 191, 10, 34, 155, 27
@@ -222,6 +226,17 @@ def into_bits(shape, target, nb, loop_chunks, loop_x):
     return [b - 48 for b in out][:nb * 6]
 
 
+def breath_noise(secs):
+    """a breath: soft noise through a neutral vowel's formants, widened (an
+    unvoiced schwa), at FS_N, peaking at BREATH_AMP (no envelope)"""
+    n = int(secs * FS_N)
+    x = filtered_noise(n, 21, [("bp", 600, 0.8), ("bp", 1300, 0.8), ("lp", 4000, 0.7)])
+    y = filtered_noise(n, 22, [("bp", 2400, 1.0)])
+    z = [a + 0.5 * b for a, b in zip(x, y)]
+    peak = max(abs(v) for v in z)
+    return [v / peak * BREATH_AMP for v in z]
+
+
 def harmonics(base):
     nb = len(base)
     return [sum(x * cmath.exp(-2j * math.pi * q * i / nb) for i, x in enumerate(base)) / nb for q in range(1, nb // 2)]
@@ -294,8 +309,8 @@ def main():
     periods, play = {}, []
     script = SCRIPT
     if RESTRICT:                        # (the S's: the first piece S_IN, the rest pieces of the loop S)
-        script = [("noise", "S_IN" if i == 0 else "S", e[2]) if e[0] == "noise" and e[1].startswith("S") else e
-                  for i, e in enumerate(SCRIPT)]
+        script = [("noise", "S_IN" if i == 0 and not BREATH else "S", e[2]) if e[0] == "noise" and e[1].startswith("S")
+                  else e for i, e in enumerate(SCRIPT)]
     lengths = {}                        # (each noise's bytes as stored: its first, longest use)
     for e in script:
         if e[0] == "noise" and e[1] not in lengths:
@@ -360,6 +375,29 @@ def main():
         bits = mk.steady_bits(shape, fm, amp, key=k)[0]
         BASES[k] = mk.BASES[k]
         periods[k] = mk.chunks(bits)
+    if BREATH:                          # (the breaths: generic bridges, in before and out after)
+        nbb = int(BREATH_S * m.CLOCK / rb)
+        bx = breath_noise(nbb * rb / m.CLOCK)
+        n, edge = len(bx), int(BREATH_EDGE * FS_N)
+        rise = [0.5 - 0.5 * math.cos(math.pi * min(1.0, i / edge)) for i in range(n)]
+        fall = [0.5 - 0.5 * math.cos(math.pi * min(1.0, (n - 1 - i) / edge)) for i in range(n)]
+        # in: loudness and mean rise together, then the breath fades at the middle
+        lin = [r * min(1.0, (n - 1 - i) / (0.4 * n)) for i, r in enumerate(rise)]
+        NOISE["BI"] = (FS_N, [v * a for v, a in zip(bx, lin)])
+        periods["BI"] = mk.chunks(mk.segment_bits(shape, [(r - 1) + mk.SCALE * v * a for v, r, a in zip(bx, rise, lin)],
+                                                  nbb, exact=True, fs=FS_N))
+        # out: the breath rises at the middle, then loudness and mean fall together
+        lout = [f * min(1.0, i / (0.3 * n)) for i, f in enumerate(fall)]
+        NOISE["BO"] = (FS_N, [v * a for v, a in zip(bx, lout)])
+        periods["BO"] = mk.chunks(mk.segment_bits(shape, [(f - 1) + mk.SCALE * v * a for v, f, a in zip(bx, fall, lout)],
+                                                  nbb, exact=True, final=True, fs=FS_N))
+        play = [("BI", 0)] + play + [("BO", 0)]
+        mk.program(periods, play, asm, tl, final="BO")
+        ideal(periods, play, tl.replace(".tl", "_ideal24.f32"))
+        used = sum(len(v) + 1 for v in periods.values())
+        secs = sum((len(periods[n]) - sk) * rb + mk.CTL for n, sk in play) / m.CLOCK
+        print(f"SPEAK AND SPELL (breaths): {secs:.2f} s, {len(play)} entries; {used} bytes of sound")
+        return
     # the end: the last periods as one segment, the voice and the speaker's
     # mean falling together in its last 8 ms, the end routine after it
     tail = play[-END_N:]
