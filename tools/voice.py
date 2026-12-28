@@ -45,7 +45,7 @@ VFRIC = {"Z": ((300, 1600, 2600), 2600, 0.45, 0.25), "V": ((300, 1100, 2300), 15
          "DH": ((270, 1400, 2500), 2200, 0.5, 0.06), "ZH": ((300, 1800, 2600), 2200, 0.45, 0.25)}
 # (the voicing's formants, the noise's center, the voicing's and the noise's loudness: DH mostly voice, its
 # cue the F2 sweep off the teeth into the vowel, not hiss)
-HISS = {"S": 0.08, "SH": 0.08, "F": 0.04, "HH": 0.04}   # (the loops' seconds)
+HISS = {"S": 0.07, "SH": 0.07, "F": 0.04, "HH": 0.032}   # (the loops' seconds)
 BURST = {"P": "P", "B": "P", "T": "T", "D": "T", "K": "K", "G": "K"}
 PLACE = {"P": "LAB", "B": "LAB", "M": "LAB", "F": "LAB", "V": "LAB", "W": "LAB",
          "T": "ALV", "D": "ALV", "N": "ALV", "S": "ALV", "Z": "ALV", "TH": "ALV", "DH": "ALV", "L": "ALV",
@@ -53,7 +53,9 @@ PLACE = {"P": "LAB", "B": "LAB", "M": "LAB", "F": "LAB", "V": "LAB", "W": "LAB",
          "K": "VEL", "G": "VEL", "NG": "VEL"}
 GLIDE_AMP, SOFT = 0.8, 0.55     # a glide period's loudness, a soft period's
 FS_N = ph.FS_N
-BREATH_S = 0.05
+BREATH_S = 0.06
+BO_FALL = 1.0                   # the breath out: the share of it the speaker's mean takes to fall (slow: soft)
+FBURST_S = 0.015                 # a final burst's seconds (the drop to rest in it)
 
 # the reference engine's timing (seconds) and pitch (Hz)
 DUR = {"V1": 0.15, "V0": 0.09, "V0F": 0.11, "GLOT": 0.025, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
@@ -170,6 +172,14 @@ def build(shape, cache):
             x = burst(spec)
             nb = int(len(x) / FS_N * m.CLOCK / rb)
             data[k] = {"chunks": mk.chunks(mk.segment_bits(shape, x, nb, fs=FS_N)), "noise": (FS_N, x)}
+        elif kind == "fburst":           # (the burst, the speaker's mean falling to rest under it)
+            x = burst(spec, FBURST_S)
+            nb = int(len(x) / FS_N * m.CLOCK / rb)
+            n = len(x)
+            mean = [0.5 + 0.5 * math.cos(math.pi * min(1.0, i / (0.8 * n))) for i in range(n)]
+            bits = mk.segment_bits(shape, [(e - 1) + mk.SCALE * v for v, e in zip(x, mean)], nb, exact=True,
+                                   final=True, fs=FS_N)
+            data[k] = {"chunks": mk.chunks(bits), "noise": (FS_N, x)}
         elif kind == "breath":
             nb = int(BREATH_S * m.CLOCK / rb)
             bx = ph.breath_noise(nb * rb / m.CLOCK)
@@ -178,8 +188,9 @@ def build(shape, cache):
                 mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, i / edge)) for i in range(n)]
                 loud = [r * min(1.0, (n - 1 - i) / (0.4 * n)) for i, r in enumerate(mean)]
             else:
-                mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, (n - 1 - i) / edge)) for i in range(n)]
-                loud = [f * min(1.0, i / (0.3 * n)) for i, f in enumerate(mean)]
+                fall = int(BO_FALL * n)
+                mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, (n - 1 - i) / fall)) for i in range(n)]
+                loud = [f * min(1.0, i / (0.2 * n)) for i, f in enumerate(mean)]
             target = [(e - 1) + mk.SCALE * v * a for v, e, a in zip(bx, mean, loud)]
             bits = mk.segment_bits(shape, target, nb, exact=True, final=spec == "out", fs=FS_N)
             data[k] = {"chunks": mk.chunks(bits), "noise": (FS_N, [v * a for v, a in zip(bx, loud)])}
@@ -329,6 +340,7 @@ def engine(text, rnd):
 
 
 DATA = {}
+END_HERE = [False]              # (the engine: this sentence ends the utterance: a final stop carries the drop)
 
 
 def main():
@@ -338,15 +350,19 @@ def main():
     rnd = random.Random(5)
     play = [("BI", 0)]
     for j, text in enumerate(SAY):
+        END_HERE[0] = j + 1 == len(SAY)
         play += engine(text, rnd)
-        last = parse(text)[-1][0]
-        if j + 1 == len(SAY) and kind_of(last) in ("STOP", "AFF", "HISS"):
-            play += ph.silence(DUR["TAIL"])     # (a breath out straight after a stop is its release: "-ed")
-        play += ph.silence(0.5 if j + 1 < len(SAY) else 0.05)
-    play.append(("BO", 0))
+        if j + 1 < len(SAY):
+            play += ph.silence(0.5)
+        else:
+            if kind_of(parse(text)[-1][0]) in ("STOP", "AFF"):
+                play += ph.silence(DUR["TAIL"])     # (straight after a stop the breath is its release: "-ed")
+            play.append(("BO", 0))
     periods = {k: d["chunks"] for k, d in DATA.items()}
     used = sum(len(v) + 1 for v in periods.values())
-    data = [(0x4200, 0x6000)] + [r for r in mk.DATA if r[0] >= 0x6000]   # (the code at $0400: $5000-$5FFF free)
+    data = [(0x1000, 0x2000), (0x4200, 0x6000)] + [r for r in mk.DATA if r[0] >= 0x6000]
+    # (the code and play list at $0400-$0FFF: $5000-$5FFF free; $1000-$1FFF lent to the voice till it moves
+    # to flash, then the text-to-speech program's)
     room = sum(b - a for a, b in data)
     print(f"voice: {len(periods)} sounds, {used} bytes (room {room}); play list {len(play)} entries")
     mk.program(periods, play, asm, tl, final="BO", code=0x0400, data=data)

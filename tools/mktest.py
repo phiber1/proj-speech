@@ -319,9 +319,10 @@ def main():
 def program(periods, play, asm, tl, final=None, code=None, data=None):
     """the program (asm) and its timeline (tl): periods, {name: data chunks},
     each a segment of the regions (the escape after it); play, [(name,
-    bytes skipped at its start)] in order.  final: the name of a segment
-    that ends the play list itself (its escape the end routine's: no control
+    bytes skipped at its start)] in order.  final: the name (or names) of a
+    segment that ends the play list itself (its escape the end routine's: no control
     routine's bits after the last sound, which would tick from rest)"""
+    finals = {final} if isinstance(final, str) else set(final or ())
     names = list(periods)
     addr = {}
     regions = [list(r) for r in (data or DATA)]
@@ -402,7 +403,7 @@ def program(periods, play, asm, tl, final=None, code=None, data=None):
     for n in names:
         L += [f"                org     ${addr[n]:04X}",
               ]
-        data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC_END if n == final else ESC:02X}"]
+        data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC_END if n in finals else ESC:02X}"]
         L += ["                fcb     " + ",".join(data[i:i + 32]) for i in range(0, len(data), 32)]
     open(asm, "w").write("\n".join(L) + "\n")
     # the timeline: each write's cycle (from the first routine's entry) and level
@@ -415,7 +416,7 @@ def program(periods, play, asm, tl, final=None, code=None, data=None):
                     f.write(f"{t + offs[j]} {(c >> (5 - j)) & 1}\n")
                 t += sum(ROUT)
             w = t - sum(ROUT) + offs[5]     # (the last data write; then the control routine's)
-            if n == final:
+            if n in finals:
                 f.write(f"{w + 7} 0\n")    # (or the end routine's: the speaker off)
                 break
             for c, b in CTL_BITS:
