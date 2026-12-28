@@ -122,7 +122,7 @@ def steady_bits(shape, vowel, amp=1.0, key=None):
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
     out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", idle, str(FREE), str(DE), str(SHELF)],
-                         input=raw, capture_output=True, check=True).stdout
+                         input=raw, capture_output=True, check=True, env=dict(os.environ, SHAPE_FS=str(m.FS))).stdout
     bits = [b - 48 for b in out]
     per, nd = len(pat), NBYTES * 6
     k = VARIANTS if vowel and not POLISH else 1
@@ -200,7 +200,7 @@ def placed(shape, vowel, amp=1.0):
         x = resampled(b, nper, 8)
         r = subprocess.run([shape, pat, str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
                            input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
-                           env=dict(os.environ, SHAPE_REPORT="1"))
+                           env=dict(os.environ, SHAPE_REPORT="1", SHAPE_FS=str(m.FS)))
         snr = float(r.stderr.decode().split("error ")[1].split(" dB")[0])
         if best is None or snr > best[0]:
             best = (snr, b)
@@ -231,7 +231,7 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 where.append((rep, d))
                 d += 1
         out = subprocess.run([shape, ",".join(full), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)], input=raw,
-                             capture_output=True, check=True).stdout
+                             capture_output=True, check=True, env=dict(os.environ, SHAPE_FS=str(m.FS))).stdout
         got = {w: v - 48 for w, v in zip(where, out) if w}
         data = ([got[(2, d)] for d in range(window)] + data[window:nd - window] +
                 [got[(1, d)] for d in range(nd - window, nd)])
@@ -406,7 +406,13 @@ def program(periods, play, asm, tl, final=None, code=None, data=None):
         data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC_END if n in finals else ESC:02X}"]
         L += ["                fcb     " + ",".join(data[i:i + 32]) for i in range(0, len(data), 32)]
     open(asm, "w").write("\n".join(L) + "\n")
-    # the timeline: each write's cycle (from the first routine's entry) and level
+    timeline(periods, play, tl, finals)
+
+
+def timeline(periods, play, tl, final=None):
+    """the play list's every speaker write: its cycle (from the first
+    routine's entry) and level, one a line (the model renders it)"""
+    finals = {final} if isinstance(final, str) else set(final or ())
     with open(tl, "w") as f:
         t = 0
         offs = [4, 8, 12, 16, 30, 34]       # (a routine's writes, from its entry)
@@ -423,7 +429,6 @@ def program(periods, play, asm, tl, final=None, code=None, data=None):
                 w += c
                 f.write(f"{w} {b}\n")
             t += CTL
-
 
 if __name__ == "__main__":
     main()

@@ -8,6 +8,9 @@
 #   make phrase     SPEAK AND SPELL (WAVs in build/phrase/); make run-phrase
 #   make allophones the SP0256-AL2's 64 allophones as WAVs in allophones_wav/ (from the emulator
 #                   cloned in SP0256_CTS256A-AL2/, built natively: tools/sp0256shim/)
+#   make al2        the SP0256-AL2's voice in our 1-bit form: its frames (build/sp0256frames), sentences
+#                   through the CTS256A-AL2 emulator (build/cts256), rendered by the player's model
+#                   beside the SP0256 emulator's own output (build/al2/)
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
 #                   (VOICE_SET=2: the second test set, every phoneme; rm build/voice.asm when switching)
@@ -118,4 +121,21 @@ allophones: build/sp0256
 	    printf "\\$$(printf '%03o' "$$i")" | build/sp0256 -mAL2 -b -i- -w"allophones_wav/$$(printf '%02X' "$$i").wav" >/dev/null; \
 	done
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones
+CTSSRC := SP0256_CTS256A-AL2/CTS256A-AL2
+build/cts256: $(wildcard $(CTSSRC)/*.cpp $(CTSSRC)/*.h) $(wildcard tools/sp0256shim/*.h tools/sp0256shim/cts/*) | build
+	g++ -O2 -w -std=c++11 -include tools/sp0256shim/compat.h -Itools/sp0256shim/cts -Itools/sp0256shim -I$(CTSSRC) \
+	    $(wildcard $(CTSSRC)/*.cpp) -o $@
+
+build/sp0256frames: tools/sp0256frames/frames.c tools/sp0256frames/mask.cpp $(SP0256SRC)/sp0256.c $(SP0256SRC)/sp0256_al2.cpp | build
+	gcc -O2 -w -include tools/sp0256shim/compat.h -Itools/sp0256shim -I$(SP0256SRC) -c tools/sp0256frames/frames.c -o build/frames.o
+	g++ -O2 -w -include tools/sp0256shim/compat.h -Itools/sp0256shim -I$(SP0256SRC) -c tools/sp0256frames/mask.cpp -o build/mask.o
+	g++ -O2 -w -include tools/sp0256shim/compat.h -Itools/sp0256shim -I$(SP0256SRC) -c $(SP0256SRC)/sp0256_al2.cpp -o build/al2.o
+	g++ build/frames.o build/mask.o build/al2.o -o $@
+
+build/al2_frames.txt: build/sp0256frames
+	$< > $@
+
+al2: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish
+	$(NICE) python3 tools/al2.py build/shape build/al2 2>/dev/null
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2

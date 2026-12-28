@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""al2.py: the SP0256-AL2's voice in our 1-bit form: its frames (dumped
+from the emulator core by build/sp0256frames into build/al2_frames.txt)
+turned into stored periods and noise segments, and sentences (English
+text through the CTS256A-AL2 emulator, build/cts256) turned into play
+lists and rendered by the model of the MC-10's player, beside the SP0256
+emulator's own output of the same allophones.
+
+  python3 tools/al2.py SHAPE OUTDIR
+
+The AL2's voiced frames all have one pitch, 91 samples at 10 kHz (109.9
+Hz: its monotone); each frame is one filter held for a number of pitch
+periods: one stored period each (its filter's steady response to the
+impulses, run with the chip's own arithmetic), played that many times.
+Its noise frames (the chip's noise source through the filter) become
+segments; its pauses, silence.  Encoded at 10 kHz (the chip's rate: 5 kHz
+of band).  The stored sounds are cached in build/al2.cache.
+
+Public domain (Unlicense)."""
+import math
+import multiprocessing
+import os
+import pickle
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import model as m                                   # noqa: E402
+
+m.FS = 10000                    # (the chip's sample rate: the voice is made, and encoded, at it)
+m.CPS = m.CLOCK / m.FS
+import mktest as mk                                 # noqa: E402
+import phrase as ph                                 # noqa: E402
+
+mk.NBYTES = 218                 # (218 x 37 + 74 = 8140 cycles: 109.94 Hz, the AL2's 91 samples at 10 kHz)
+mk.F_HI = 109.94                # (one pitch: no skipping, the polish serves the one loop)
+mk.PRE_MIN, mk.PRE_MAX = 0, 88  # (the period's start: anywhere in it)
+PER = 91                        # the AL2's pitch period (10 kHz samples)
+LABELS = ("PA1 PA2 PA3 PA4 PA5 OY AY EH KK3 PP JH NN1 IH TT2 RR1 AX MM TT1 DH1 IY EY DD1 UW1 AO AA YY2 AE HH1 "
+          "BB1 TH UH UW2 AW DD2 GG3 VV GG1 SH ZH RR2 FF KK2 KK1 ZZ NG LL WW XR WH YY1 CH ER1 ER2 OW DH2 SS NN2 "
+          "HH2 OR AR YR GG2 EL BB2").split()
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+SENTENCES = ["She sells sea shells.", "One two three four five.", "How now brown cow.",
+             "The big green boat.", "Just check your measure.", "Hello M C ten users."]
+
+
+def frames():
+    """{code: [frame]}: each (rpt, per, amp, b[6], f[6], silent)"""
+    out = {}
+    for ln in open(os.path.join(ROOT, "build", "al2_frames.txt")):
+        p = ln.split()
+        out.setdefault(int(p[0], 16), []).append((int(p[2]), int(p[3]), int(p[4]), tuple(map(int, p[7:13])),
+                                                  tuple(map(int, p[13:19])), p[19] == "1"))
+    return out
+
+
+def chip(amp, b, f, n, noise):
+    """the chip's filter (its integer arithmetic, its 8-bit output limit),
+    n samples: impulses every PER samples, or its noise source (a 15-bit
+    shift register, +-amp each sample)"""
+    z = [[0, 0] for _ in range(6)]
+    rng, out = 1, []
+    for i in range(n):
+        bit = rng & 1
+        rng = (rng >> 1) ^ (0x4001 if bit else 0)
+        samp = (-amp if bit else amp) if noise else (amp if i % PER == 0 else 0)
+        for j in range(6):
+            samp += (b[j] * z[j][1]) >> 9
+            samp += (f[j] * z[j][0]) >> 8
+            z[j][1] = z[j][0]
+            z[j][0] = samp
+        out.append(max(-128, min(127, samp >> 4)))
+    return out
+
+
+def emph(x):
+    """the TV's de-emphasis undone (as model.period does)"""
+    a = math.exp(-2 * math.pi * 2122 / m.FS)
+    prev, y = 0.0, []
+    for v in x:
+        y.append((v - a * prev) / (1 - a))
+        prev = v
+    return y
+
+
+def sounds():
+    """the stored sounds' targets: {key: ("period", samples of one period) or
+    ("noise", samples)}, all at one scale (the loudest at 1.0); and each
+    allophone's play: [(key or None for silence, count or seconds)]"""
+    fr = frames()
+    raw, plays, vkeys = {}, {}, {}
+    for code, fl in fr.items():
+        play = []
+        for i, (rpt, per, amp, b, f, silent) in enumerate(fl):
+            if silent or amp == 0:
+                play.append((None, rpt * per / m.FS))
+            elif per == 0:
+                k = f"N{code:02X}_{i}"
+                raw[k] = ("noise", emph(chip(amp, b, f, rpt * 64, True)))
+                play.append((k, 1))
+            else:
+                sig = (amp, b, f)
+                if sig not in vkeys:
+                    vkeys[sig] = f"V{len(vkeys):03d}"
+                    x = chip(amp, b, f, PER * 30, False)[-PER:]
+                    raw[vkeys[sig]] = ("period", emph(x))
+                play.append((vkeys[sig], rpt))
+        plays[code] = play
+    peak = max(max(abs(v) for v in x) for _, x in raw.values())
+    return {k: (kind, [v / peak for v in x]) for k, (kind, x) in raw.items()}, plays
+
+
+SHAPE = None
+
+
+def encode(item):
+    k, (kind, x) = item
+    if kind == "period":
+        bits = mk.steady_bits(SHAPE, lambda n: x[:n], 1.0, key=k)[0]
+        return k, {"chunks": mk.chunks(bits), "base": mk.BASES[k]}
+    nb = int(len(x) / m.FS * m.CLOCK / sum(mk.ROUT))
+    return k, {"chunks": mk.chunks(mk.segment_bits(SHAPE, x, nb, fs=m.FS)), "noise": (m.FS, x)}
+
+
+def build(shape, cache):
+    global SHAPE
+    SHAPE = shape
+    data = pickle.load(open(cache, "rb")) if os.path.exists(cache) else {}
+    targets, plays = sounds()
+    todo = [(k, v) for k, v in targets.items() if k not in data]
+    if todo:
+        with multiprocessing.get_context("fork").Pool(int(os.environ.get("AL2_JOBS", "8"))) as pool:
+            for k, d in pool.imap_unordered(encode, todo):
+                data[k] = d
+                pickle.dump(data, open(cache, "wb"))
+                print(f"  {k}: {len(d['chunks'])} bytes ({len(data)}/{len(targets)})", file=sys.stderr)
+    if "--" not in data:
+        data["--"] = {"chunks": mk.chunks(mk.steady_bits(shape, None)[0])}
+    for name in ("BI", "BO"):
+        if name not in data:
+            data[name] = breath(shape, name == "BO")
+    pickle.dump(data, open(cache, "wb"))
+    return data, plays
+
+
+def breath(shape, out):
+    """the breaths in and out (the speaker's mean moving with their loudness)"""
+    rb = sum(mk.ROUT)
+    nb = int(0.06 * m.CLOCK / rb)
+    bx = ph.breath_noise(nb * rb / m.CLOCK)
+    n, edge = len(bx), int(0.035 * ph.FS_N)
+    if not out:
+        mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, i / edge)) for i in range(n)]
+        loud = [r * min(1.0, (n - 1 - i) / (0.4 * n)) for i, r in enumerate(mean)]
+    else:
+        mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, (n - 1 - i) / n)) for i in range(n)]
+        loud = [0.5 * f * min(1.0, i / (0.2 * n)) for i, f in enumerate(mean)]
+    target = [(e - 1) + mk.SCALE * v * a for v, e, a in zip(bx, mean, loud)]
+    bits = mk.segment_bits(shape, target, nb, exact=True, final=out, fs=ph.FS_N)
+    return {"chunks": mk.chunks(bits), "noise": (ph.FS_N, [v * a for v, a in zip(bx, loud)])}
+
+
+def cts(text):
+    """English text to AL2 allophone labels (the CTS256A-AL2 emulator)"""
+    r = subprocess.run([os.path.join(ROOT, "build", "cts256"), "-n"], input=text + "\n", capture_output=True,
+                       text=True, timeout=60)
+    for ln in r.stdout.splitlines():
+        t = ln.split()
+        if t and all(w in LABELS for w in t):
+            return t
+    raise RuntimeError(f"cts256: no allophones for {text!r}: {r.stdout!r}")
+
+
+def play_of(labels, plays):
+    out = []
+    for lab in labels:
+        for key, n in plays[LABELS.index(lab)]:
+            if key is None:
+                out += ph.silence(n)
+            else:
+                out += [(key, 0)] * n
+    return out
+
+
+def render(tl, path, over=20):
+    ev = [(int(a), int(b)) for a, b in (ln.split() for ln in open(tl))]
+    total = ev[-1][0] + int(0.1 * m.CLOCK)
+    m.wav(path, m.tv(m.averaged(ev), total, over), 12000)
+
+
+def main():
+    shape, out = sys.argv[1:3]
+    os.makedirs(out, exist_ok=True)
+    data, plays = build(shape, os.path.join(ROOT, "build", "al2.cache"))
+    play, labels_all = [("BI", 0)], []
+    for j, text in enumerate(SENTENCES):
+        labels = cts(text)
+        labels_all += labels
+        print(f"{text}  ->  {' '.join(labels)}")
+        play += play_of(labels, plays)
+    play.append(("BO", 0))
+    periods = {k: d["chunks"] for k, d in data.items()}
+    used = sum(len(periods[k]) + 1 for k in periods)
+    print(f"AL2: {sum(1 for k in periods if k[0] == 'V')} periods, {sum(1 for k in periods if k[0] == 'N')} noises, "
+          f"{used} bytes of sound; play list {len(play)} entries")
+    tl = os.path.join(out, "al2.tl")
+    mk.timeline(periods, play, tl, final="BO")
+    render(tl, os.path.join(out, "al2_real_tv.wav"))
+    # the reference: the SP0256 emulator itself, the same allophones
+    subprocess.run([os.path.join(ROOT, "build", "sp0256"), "-mAL2", "-i-", "-w" + os.path.join(out, "al2_sp0256.wav")],
+                   input=" ".join(labels_all) + "\n", capture_output=True, text=True, timeout=120)
+
+
+if __name__ == "__main__":
+    main()
