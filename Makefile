@@ -96,7 +96,7 @@ build/sd-voice/SAY.BIN: build/voice.p build/p2decb
 voice: build/sd-voice/SAY.BIN
 	mkdir -p build/voice
 	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-voice \
-	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:700 >/dev/null
+	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:760 >/dev/null
 	$(NICE) python3 tools/vstest.py build/voice.tl build/voice/vm.raw build/voice
 
 run-voice: build/sd-voice/SAY.BIN

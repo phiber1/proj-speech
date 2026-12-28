@@ -54,12 +54,13 @@ PLACE = {"P": "LAB", "B": "LAB", "M": "LAB", "F": "LAB", "V": "LAB", "W": "LAB",
 GLIDE_AMP, SOFT = 0.8, 0.55     # a glide period's loudness, a soft period's
 FS_N = ph.FS_N
 BREATH_S = 0.06
+BO_AMP = 0.5                    # the breath out's loudness against the breath in's
 BO_FALL = 1.0                   # the breath out: the share of it the speaker's mean takes to fall (slow: soft)
 FBURST_S = 0.015                 # a final burst's seconds (the drop to rest in it)
 
 # the reference engine's timing (seconds) and pitch (Hz)
 DUR = {"V1": 0.15, "V0": 0.09, "V0F": 0.11, "GLOT": 0.025, "D1": 0.21, "D0": 0.12, "SON": 0.06, "SONF": 0.11, "S": 0.10, "SH": 0.10, "F": 0.08,
-       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.05, "TAIL": 0.15, "CLOS": 0.05, "ASP": 0.04, "REL": 0.025, "WORD": 0.0,
+       "TH": 0.07, "HH": 0.06, "VF": 0.07, "DH": 0.05, "TAIL": 0.5, "CLOS": 0.05, "ASP": 0.04, "REL": 0.025, "WORD": 0.0,
        "PAUSE": 0.18}       # (connected speech: no gap between words, a stop's closure is the gap)
 F0_START, F0_END, F0_STRESS = 126, 108, 7
 GLIDE_N = 3                     # periods a glide takes at each side of a vowel
@@ -191,6 +192,8 @@ def build(shape, cache):
                 fall = int(BO_FALL * n)
                 mean = [0.5 - 0.5 * math.cos(math.pi * min(1.0, (n - 1 - i) / fall)) for i in range(n)]
                 loud = [f * min(1.0, i / (0.2 * n)) for i, f in enumerate(mean)]
+            if spec == "out":
+                loud = [a * BO_AMP for a in loud]
             target = [(e - 1) + mk.SCALE * v * a for v, e, a in zip(bx, mean, loud)]
             bits = mk.segment_bits(shape, target, nb, exact=True, final=spec == "out", fs=FS_N)
             data[k] = {"chunks": mk.chunks(bits), "noise": (FS_N, [v * a for v, a in zip(bx, loud)])}
@@ -356,7 +359,8 @@ def main():
             play += ph.silence(0.5)
         else:
             if kind_of(parse(text)[-1][0]) in ("STOP", "AFF"):
-                play += ph.silence(DUR["TAIL"])     # (straight after a stop the breath is its release: "-ed")
+                play += ph.silence(DUR["TAIL"])     # (straight after a stop the breath is its release: "-ed";
+                                                    # ... half a second on, a breath after speaking)
             play.append(("BO", 0))
     periods = {k: d["chunks"] for k, d in DATA.items()}
     used = sum(len(v) + 1 for v in periods.values())
