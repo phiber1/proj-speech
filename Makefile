@@ -25,14 +25,14 @@ build/test.p: build/test.asm
 	cd build && asl -q -L -U test.asm
 
 build/test.raw: build/test.p
-	p2bin -q -r '$$5000-$$ABFF' $< $@
+	p2bin -q -r '$$4200-$$ABFF' $< $@
 
 vstest: build/test.raw
 	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin \
-	    frames:100 load:build/test.raw,5000 pc:5000 audio:build/vm.raw frames:340 >/dev/null
+	    frames:100 load:build/test.raw,4200 pc:5000 audio:build/vm.raw frames:340 >/dev/null
 	$(NICE) python3 tools/vstest.py build/test.tl build/vm.raw build
 
 run: build/test.raw
-	$(EMU) --mcx32sd --load build/test.raw@5000 --type 'EXEC 20480\n'
+	$(EMU) --mcx32sd --load build/test.raw@4200 --type 'EXEC 20480\n'
 
 .PHONY: all vstest run

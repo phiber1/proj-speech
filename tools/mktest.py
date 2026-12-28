@@ -27,7 +27,8 @@ import model as m                                   # noqa: E402
 
 PAGE0 = 0x60            # the routines' pages: $60-$9F
 ESC = 0xA0              # the control routine's page
-DATA = 0xA100           # the periods
+DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA100, 0xAC00)]   # the periods: these regions (the text screen
+                        # before, the code, the routines between; BASIC and the BIOS above)
 CODE = 0x5000           # the setup, the play list
 MODE = 0x00             # the VDG's mode bits (text)
 ROUT = [4, 4, 4, 14, 4, 7]  # a routine's bits: cycles from each write to the next
@@ -44,6 +45,8 @@ NBYTES = 241            # a period's data bytes: 241 x 37 + 45 = 8962 cycles (99
 IDLE = 0b000110         # silence: this chunk repeated (a tone only at 24.2 kHz and up)
 REPS = 45               # each vowel's periods (0.45 s)
 GAP = 8                 # silence's segments between vowels (0.08 s)
+VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
+SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
 FREE = 0              # silence: the last bits before the control routine the search may choose
 
 
@@ -60,12 +63,12 @@ def period_pattern():
     return pat
 
 
-def resampled(base, nper):
+def resampled(base, nper, nreps=8):
     """the 6 kHz period `base` (n samples) as a periodic signal whose period
     is nper samples (fractional): band-limited (periodic sinc) interpolation"""
     n = len(base)
     out = []
-    for i in range(int(nper * 8)):
+    for i in range(int(nper * nreps)):
         ph = (i % nper) / nper * n
         acc = 0.0
         for j in range(n):
@@ -80,20 +83,58 @@ def resampled(base, nper):
 
 def steady_bits(shape, vowel):
     """the vowel's period (None: silence) as the loop plays it over and
-    over: the bits of the 7th of 8 repeats (the encoder's state settled).
-    Silence: the idle chunk, but for the last FREE bits before the control
-    routine's own, left to the search (to balance it out)"""
+    over: VARIANTS of them, the bits of consecutive repeats once the
+    encoder's state has settled (played in turn: the encoder's error
+    repeats only every VARIANTS periods, heard as hiss, not as a buzz on
+    the vowel), joined end to start (seamless).  Silence: the idle chunk,
+    but for the last FREE bits before the control routine's own, left to
+    the search (to balance it out); one variant"""
     nper = period_cycles() / m.CPS
-    x = resampled(m.period(vowel), nper) if vowel else [0.0] * int(nper * 8)
+    reps = max(8, 3 * VARIANTS + 5)
+    x = resampled(m.period(vowel), nper, reps) if vowel else [0.0] * int(nper * reps)
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
     out = subprocess.run([shape, ",".join(pat), "32", "48", "0.9", "15000", "2", idle, str(FREE)],
                          input=raw, capture_output=True, check=True).stdout
     bits = [b - 48 for b in out]
-    per = len(pat)
-    return bits[6 * per:6 * per + NBYTES * 6]     # (the data's: the control routine's own after them)
+    per, nd = len(pat), NBYTES * 6
+    k = VARIANTS if vowel else 1
+    data = sum((bits[r * per:r * per + nd] for r in range(4, 4 + k)), [])
+    if vowel:
+        x3 = x[:int(nper * 3 * k) + 1]
+        data = seamless(shape, pat * k, x3, data)
+    return [data[i * nd:(i + 1) * nd] for i in range(k)]
 
+def seamless(shape, pat, x3, data, window=None, passes=3):
+    """the period's bits made to join themselves: three periods looped, all
+    their bits fixed (the data's, the control routine's) but for `window`
+    each side of the middle seam (the second period's last data bits, the
+    third's first), which the search chooses knowing what's on both sides;
+    the period's ends replaced by them; again, till they settle"""
+    window = window or SEAM
+    raw = struct.pack("<%df" % len(x3), *x3)
+    nd = len(data)
+    isdata = [":" not in e for e in pat]
+    for _ in range(passes):
+        full, where = [], []                # (where: each data bit's period and place)
+        for rep in range(3):
+            d = 0
+            for e, dat in zip(pat, isdata):
+                if not dat:
+                    full.append(e)
+                    where.append(None)
+                    continue
+                free = (rep == 1 and d >= nd - window) or (rep == 2 and d < window)
+                full.append(e if free else f"{e}:{data[d]}")
+                where.append((rep, d))
+                d += 1
+        out = subprocess.run([shape, ",".join(full), "32", "48", "0.9"], input=raw,
+                             capture_output=True, check=True).stdout
+        got = {w: v - 48 for w, v in zip(where, out) if w}
+        data = ([got[(2, d)] for d in range(window)] + data[window:nd - window] +
+                [got[(1, d)] for d in range(nd - window, nd)])
+    return data
 
 def chunks(bits):
     return [sum(bits[i + j] << (5 - j) for j in range(6)) for i in range(0, len(bits), 6)]
@@ -102,18 +143,21 @@ def chunks(bits):
 def main():
     shape, asm, tl = sys.argv[1:4]
     order = ["IY", "IH", "EH", "AE", "AA", "AO", "UH", "UW", "AH", "ER"]
-    periods = {v: chunks(steady_bits(shape, v)) for v in order}
-    periods["--"] = chunks(steady_bits(shape, None))
-    names = order + ["--"]
+    periods = {}
+    for v in order:
+        for i, b in enumerate(steady_bits(shape, v)):
+            periods[f"{v}{i}"] = chunks(b)
+    periods["--"] = chunks(steady_bits(shape, None)[0])
+    names = list(periods)
     addr = {}
-    a = DATA
-    for n in names:
-        addr[n] = a
-        a += NBYTES + 1
-    assert a <= 0xAC00      # (BASIC and the BIOS use the top of RAM: run from BASIC, EXEC 20480)
+    regions = [list(r) for r in DATA]
+    for n in names:                     # (each segment whole in one of the regions)
+        r = next(r for r in regions if r[1] - r[0] >= NBYTES + 1)
+        addr[n] = r[0]
+        r[0] += NBYTES + 1
     play = []
     for v in order:
-        play += [v] * REPS + ["--"] * GAP
+        play += [f"{v}{i % VARIANTS}" for i in range(REPS)] + ["--"] * GAP
     L = ["; test.asm: made by tools/mktest.py (don't edit)", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", ""]
     L += [f"                org     ${CODE:04X}",
