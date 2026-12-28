@@ -45,6 +45,7 @@ NBYTES = 241            # a period's data bytes: 241 x 37 + 45 = 8962 cycles (99
 IDLE = 0b000110         # silence: this chunk repeated (a tone only at 24.2 kHz and up)
 REPS = 45               # each vowel's periods (0.45 s)
 GAP = 8                 # silence's segments between vowels (0.08 s)
+SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
 FREE = 0              # silence: the last bits before the control routine the search may choose
@@ -95,7 +96,7 @@ def steady_bits(shape, vowel):
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
-    out = subprocess.run([shape, ",".join(pat), "32", "48", "0.9", "15000", "2", idle, str(FREE)],
+    out = subprocess.run([shape, ",".join(pat), "32", "48", str(SCALE), "15000", "2", idle, str(FREE)],
                          input=raw, capture_output=True, check=True).stdout
     bits = [b - 48 for b in out]
     per, nd = len(pat), NBYTES * 6
@@ -129,7 +130,7 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 full.append(e if free else f"{e}:{data[d]}")
                 where.append((rep, d))
                 d += 1
-        out = subprocess.run([shape, ",".join(full), "32", "48", "0.9"], input=raw,
+        out = subprocess.run([shape, ",".join(full), "32", "48", str(SCALE)], input=raw,
                              capture_output=True, check=True).stdout
         got = {w: v - 48 for w, v in zip(where, out) if w}
         data = ([got[(2, d)] for d in range(window)] + data[window:nd - window] +
