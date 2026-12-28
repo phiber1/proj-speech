@@ -4,7 +4,12 @@
  * de-emphasis, a 4th-order 15 kHz low-pass), is least, its bits written
  * at the MC-10 loop's exact times.
  *
- *   shape PATTERN [M D SCALE LP NBQ IDLE FREE DE] < voice.f32 > bits
+ *   shape PATTERN [M D SCALE LP NBQ IDLE FREE DE SHELF] < voice.f32 > bits
+ *
+ * SHELF: extra weight on the error above the voice's band (3.4 kHz up:
+ * a first-order shelf, this much more, linear; default 0): a stored period
+ * repeats its error every period, and there, harmonics the voice hasn't
+ * got, it's heard as a buzz; under 3.4 kHz the vowel's own masks it.
  *
  * DE: the de-emphasis's corner in the weighting (Hz; default 2122, the
  * TV's; 0: none, the error counted flat to LP: the ear is most sensitive
@@ -41,16 +46,18 @@
 #define FS 6000.0
 #define MAXM 256
 #define MAXQ 6
-#define NS (1 + 2 * MAXQ)
+#define NS (2 + 2 * MAXQ)
 #define TAPS 16
 
 typedef struct { double z[NS]; double cost; unsigned long long hist; } path;
 
-static double de_a, bq[MAXQ][5];
+static double de_a, bq[MAXQ][5], sh_a, sh_g;
 static int nbq;
 
 static double weigh(double *z, double e)
 {
+    z[NS - 1] += sh_a * (e - z[NS - 1]);        /* (the shelf: e + g x its part above 3.4 kHz) */
+    e += sh_g * (e - z[NS - 1]);
     z[0] += de_a * (e - z[0]);
     double u = z[0];
     for (int q = 0; q < nbq; q++) {
@@ -103,6 +110,8 @@ int main(int argc, char **argv)
     const char *idle = argc > 7 && strcmp(argv[7], "-") ? argv[7] : NULL;
     int freeb = argc > 8 ? atoi(argv[8]) : 0;
     double dehz = argc > 9 ? atof(argv[9]) : 2122;
+    sh_g = argc > 10 ? atof(argv[10]) : 0;
+    sh_a = 1 - exp(-2 * M_PI * 3400 / CLOCK);
     if (nbq < 1) nbq = 1;
     if (nbq > MAXQ) nbq = MAXQ;
     de_a = dehz > 0 ? 1 - exp(-2 * M_PI * dehz / CLOCK) : 1.0;

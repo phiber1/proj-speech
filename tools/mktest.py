@@ -48,6 +48,7 @@ GAP = 8                 # silence's segments between vowels (0.08 s)
 PRE_MAX = 40            # a vowel's period: the most samples its start may lead the glottal pulse
 SEARCH = 32             # the encoder's paths kept (M)
 DE = 2122               # the encoder's weighting: its de-emphasis corner (0: none, flat)
+SHELF = 0               # the encoder's extra weight on error above 3.4 kHz (linear)
 SCALE = 0.9             # the voice's level for the encoder (its peak against the bit's full swing)
 VARIANTS = 3            # a vowel's periods stored (consecutive encodings, played in turn)
 SEAM = 60               # a vowel's period: bits each side of its loop point chosen again (seamless)
@@ -99,7 +100,7 @@ def steady_bits(shape, vowel):
     pat = period_pattern()
     raw = struct.pack("<%df" % len(x), *x)
     idle = "".join(str((IDLE >> (5 - j)) & 1) for j in range(6))
-    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", idle, str(FREE), str(DE)],
+    out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", str(SCALE), "15000", "2", idle, str(FREE), str(DE), str(SHELF)],
                          input=raw, capture_output=True, check=True).stdout
     bits = [b - 48 for b in out]
     per, nd = len(pat), NBYTES * 6
@@ -123,7 +124,7 @@ def placed(shape, vowel):
     for pre in range(0, PRE_MAX + 1, 2):
         b = base[-pre:] + base[:-pre] if pre else base
         x = resampled(b, nper, 8)
-        r = subprocess.run([shape, pat, str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE)],
+        r = subprocess.run([shape, pat, str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
                            input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
                            env=dict(os.environ, SHAPE_REPORT="1"))
         snr = float(r.stderr.decode().split("error ")[1].split(" dB")[0])
@@ -155,7 +156,7 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 full.append(e if free else f"{e}:{data[d]}")
                 where.append((rep, d))
                 d += 1
-        out = subprocess.run([shape, ",".join(full), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE)], input=raw,
+        out = subprocess.run([shape, ",".join(full), str(SEARCH), "48", str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)], input=raw,
                              capture_output=True, check=True).stdout
         got = {w: v - 48 for w, v in zip(where, out) if w}
         data = ([got[(2, d)] for d in range(window)] + data[window:nd - window] +
