@@ -197,9 +197,10 @@ def main():
     e_out = [0.5 + 0.5 * math.cos(math.pi * min(1.0, max(0.0, (i - (n - br)) / br))) for i in range(n)]
     v_out = [v * e for v, e in zip(voice, e_out)]
     NOISE["END"] = v_out
-    periods["END"] = mk.chunks(mk.segment_bits(shape, [(e - 1) + mk.SCALE * v for v, e in zip(v_out, e_out)], nbe, exact=True))
+    periods["END"] = mk.chunks(mk.segment_bits(shape, [(e - 1) + mk.SCALE * v for v, e in zip(v_out, e_out)], nbe, exact=True,
+                                               final=True))
     play = [("HH", 0)] + plan[:-END_N] + [("END", 0)]
-    mk.program(periods, play, asm, tl)
+    mk.program(periods, play, asm, tl, final="END")
     ideal(periods, play, tl.replace(".tl", "_ideal.f32"))
     used = sum(len(v) + 1 for v in periods.values())
     print(f"HELLO: {len(plan)} voiced periods from {len(periods) - 3} stored, the breath {nbh} bytes; "

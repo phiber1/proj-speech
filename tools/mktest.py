@@ -28,7 +28,8 @@ import model as m                                   # noqa: E402
 
 PAGE0 = 0x60            # the routines' pages: $60-$9F
 ESC = 0xA0              # the control routine's page
-DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA100, 0xAC00)]   # the periods: these regions (the text screen
+ESC_END = 0xA1          # the end routine's: a final segment's last byte (the speaker off, back to BASIC)
+DATA = [(0x4200, 0x5000), (0x5600, 0x6000), (0xA200, 0xAC00)]   # the periods: these regions (the text screen
                         # before, the code, the routines between; BASIC and the BIOS above)
 CODE = 0x5000           # the setup, the play list
 MODE = 0x00             # the VDG's mode bits (text)
@@ -231,15 +232,19 @@ def seamless(shape, pat, x3, data, window=None, passes=3):
                 [got[(1, d)] for d in range(nd - window, nd)])
     return data
 
-def segment_bits(shape, x6, nbytes, exact=False):
+def segment_bits(shape, x6, nbytes, exact=False, final=False):
     """a segment played once (not looped: a noise, say): x6, the target at
     6 kHz from its start, as nbytes of data, the control routine's bits
     after them (fixed).  exact: x6 at the speaker's own scale (-1 off, +1
     on), not SCALE's (a ramp from rest), held at its last value past its end"""
     pat = [str(c) for c in ROUT * nbytes]
-    pat[-1] = str(CTL_BITS[0][0])
-    pat += [f"{CTL_BITS[i + 1][0] if i + 1 < len(CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(CTL_BITS)]
-    need = int((nbytes * sum(ROUT) + CTL) / m.CPS) + 2
+    if final:                           # (the end routine after it: the speaker off for good)
+        pat[-1] = "7"
+        pat += ["600:0"]
+    else:
+        pat[-1] = str(CTL_BITS[0][0])
+        pat += [f"{CTL_BITS[i + 1][0] if i + 1 < len(CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(CTL_BITS)]
+    need = int((nbytes * sum(ROUT) + CTL + 600) / m.CPS) + 2
     x = (list(x6) + [x6[-1] if exact else 0.0] * need)[:need]
     out = subprocess.run([shape, ",".join(pat), str(SEARCH), "48", "1" if exact else str(SCALE), "15000", "2", "-", "0", str(DE), str(SHELF)],
                          input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True).stdout
@@ -304,10 +309,12 @@ def main():
           f"pitch {F_HI}-{F_LO} Hz by skipping")
 
 
-def program(periods, play, asm, tl):
+def program(periods, play, asm, tl, final=None):
     """the program (asm) and its timeline (tl): periods, {name: data chunks},
     each a segment of the regions (the escape after it); play, [(name,
-    bytes skipped at its start)] in order"""
+    bytes skipped at its start)] in order.  final: the name of a segment
+    that ends the play list itself (its escape the end routine's: no control
+    routine's bits after the last sound, which would tick from rest)"""
     names = list(periods)
     addr = {}
     regions = [list(r) for r in DATA]
@@ -374,18 +381,21 @@ def program(periods, play, asm, tl):
           f"                {st[8]}    $BFFF",
           "jc:             jmp     $0000",
           "done:           stab    $BFFF",   # (the speaker off: at rest, as before)
-          "                lds     savesp",  # (and back to BASIC as it was)
+          "rest:           lds     savesp",  # (and back to BASIC as it was)
           "                ldd     savedp",
           "                std     seqp",
           "                ldd     savedp+2",
           "                std     sptmp",
           "                pula",
           "                tap",
-          "                rts"]
+          "                rts",
+          f"                org     ${ESC_END:02X}00",
+          "fin:            stab    $BFFF",   # (B: the mode, the speaker off, 7 cycles after the last bit)
+          "                jmp     rest"]
     for n in names:
         L += [f"                org     ${addr[n]:04X}",
               ]
-        data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC:02X}"]
+        data = [f"${PAGE0 + c:02X}" for c in periods[n]] + [f"${ESC_END if n == final else ESC:02X}"]
         L += ["                fcb     " + ",".join(data[i:i + 32]) for i in range(0, len(data), 32)]
     open(asm, "w").write("\n".join(L) + "\n")
     # the timeline: each write's cycle (from the first routine's entry) and level
@@ -398,6 +408,9 @@ def program(periods, play, asm, tl):
                     f.write(f"{t + offs[j]} {(c >> (5 - j)) & 1}\n")
                 t += sum(ROUT)
             w = t - sum(ROUT) + offs[5]     # (the last data write; then the control routine's)
+            if n == final:
+                f.write(f"{w + 7} 0\n")    # (or the end routine's: the speaker off)
+                break
             for c, b in CTL_BITS:
                 w += c
                 f.write(f"{w} {b}\n")

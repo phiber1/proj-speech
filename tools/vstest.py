@@ -19,7 +19,7 @@ import model as m                                   # noqa: E402
 def main():
     tl, raw, d = sys.argv[1:4]
     ev = [(int(a), int(b)) for a, b in (ln.split() for ln in open(tl))]
-    total = ev[-1][0] + 60
+    total = ev[-1][0] + int(0.1 * m.CLOCK)     # (and the TV's tail after the last bit: 100 ms)
     mod = m.tv(m.averaged(ev), total, 4)
     b = open(raw, "rb").read()
     vm = [v / 12000 for v in struct.unpack("<%dh" % (len(b) // 2), b)]
