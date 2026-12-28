@@ -16,7 +16,8 @@
  * hearing, so that no idle pattern leaves a tone there).
  *
  * PATTERN: the cycles from each bit's write to the next's, a byte's worth
- * (e.g. 4,4,4,4,4,4,4,30: the playback loop's).  The voice is interpolated
+ * (e.g. 4,4,4,14,4,7: the playback loop's; or a whole period's, its
+ * last bit held through the control routine).  IDLE repeats with it.  The voice is interpolated
  * (windowed sinc) to every cycle; the error weighed cycle by cycle.  An
  * M-algorithm search: M paths kept, each its filter's state; each bit,
  * both choices tried on every path, the M best kept; a bit decided D bits
@@ -78,8 +79,8 @@ static double voice(double t)           /* t: in samples */
 int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "shape PATTERN [M D SCALE]\n"); return 2; }
-    int pat[64], npat = 0;
-    for (char *s = strtok(argv[1], ","); s && npat < 64; s = strtok(NULL, ",")) pat[npat++] = atoi(s);
+    int *pat = malloc(sizeof *pat * (strlen(argv[1]) / 2 + 2)), npat = 0;
+    for (char *s = strtok(argv[1], ","); s; s = strtok(NULL, ",")) pat[npat++] = atoi(s);
     int M = argc > 2 ? atoi(argv[2]) : 32, D = argc > 3 ? atoi(argv[3]) : 48;
     double scale = argc > 4 ? atof(argv[4]) : 0.9;
     if (M > MAXM) M = MAXM;
@@ -124,7 +125,7 @@ int main(int argc, char **argv)
         int nc = 0, force = -1;
         if (idle) {
             long si = (long)(cyc * FS / CLOCK);
-            if (si < nin && quiet[si]) force = idle[k % npat] == '1';
+            if (si < nin && quiet[si]) force = idle[k % (long)strlen(idle)] == '1';
         }
         for (int i = 0; i < np; i++)
             for (int b = 0; b < 2; b++) {

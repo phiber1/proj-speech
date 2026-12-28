@@ -14,6 +14,15 @@ period, cut short for a higher pitch or followed by silence for a lower
 one, and turns each sample into the speaker's one bit with a sigma-delta
 modulator, four bits a sample.
 
+## The first playback test
+
+`make` builds the encoder (`tools/shape.c`) and a test program for the
+MC-10 (`build/test.raw`, loaded at `$5000`): ten vowels, each from one
+stored pitch period at about 100 Hz, through the page-dispatch loop (see
+`tools/mktest.py`). `make vstest` plays it in VMC10's headless build and
+compares the result with the model; `make run` plays it in the emulator
+(it types `EXEC 20480`).
+
 ## The model
 
 `tools/model.py` renders vowels the way the MC-10 would play them and the
