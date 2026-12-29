@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""al2card.py: the SP0256-AL2's voice for the MC-10, in flash: the card
+files that install it (banks 7-15) and a test player speaking sentences
+from it (the CTS256A-AL2's allophones for them).
+
+  python3 tools/al2card.py SHAPE BUILDDIR CARDDIR
+
+CARDDIR gets:
+  INSTALL.BAS          the installer (BASIC: KILL MEM, WRITE MEM, a check)
+  VOICE7..VOICE15.BIN  the banks' images (each loads at $5000, 8K)
+  VERIFY.BIN           the installer's check (a bank against $5000-$6FFF)
+  SAYAL2.BIN           the test player: RUNM"SAYAL2" (EXEC $0400)
+
+BUILDDIR gets the player's source, its timeline and the model's rendering
+(al2_real_tv.wav).  The voice is tools/al2.py's (its level: "limit"),
+encoded around the banked control routine (tools/banked.py); noises
+longer than CAP are stored as seamless loops of CAP (played whole, the
+first piece from part way in).  Cached in BUILDDIR/al2card.cache.
+
+Public domain (Unlicense)."""
+import math
+import multiprocessing
+import os
+import pickle
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import al2                                          # noqa: E402  (sets the 10 kHz voice)
+import banked                                       # noqa: E402
+import model as m                                   # noqa: E402
+import mktest as mk                                 # noqa: E402
+
+banked.use()
+CAP = 0.06                      # a noise longer than this: a loop of it
+ROOT = al2.ROOT
+SHAPE = None
+
+
+def loop_bits(x, nb):
+    """a noise loop's bits, seamless: the loop's pattern (data, the control
+    routine's bits) round and round, the 4th time's bits"""
+    one = [str(c) for c in mk.ROUT * nb]
+    one[-1] = str(mk.CTL_BITS[0][0])
+    one += [f"{mk.CTL_BITS[i + 1][0] if i + 1 < len(mk.CTL_BITS) else 7}:{b}" for i, (_, b) in enumerate(mk.CTL_BITS)]
+    per = (nb * sum(mk.ROUT) + mk.CTL) / m.CLOCK * m.FS
+    xx = [x[int(i % per) % len(x)] for i in range(int(per * 6))]
+    out = subprocess.run([SHAPE, ",".join(one * 5), str(mk.SEARCH), "48", str(mk.SCALE)],
+                         input=struct.pack("<%df" % len(xx), *xx), capture_output=True, check=True,
+                         env=dict(os.environ, SHAPE_FS=str(m.FS))).stdout
+    return [b - 48 for b in out][3 * len(one):3 * len(one) + nb * 6]
+
+
+def encode(item):
+    k, (kind, x) = item
+    rb = sum(mk.ROUT)
+    if kind == "period":
+        bits = mk.steady_bits(SHAPE, lambda n: x[:n], 1.0, key=k)[0]
+        return k, {"chunks": mk.chunks(bits), "base": mk.BASES[k]}
+    if kind == "loop":
+        nb = int(CAP * m.CLOCK / rb)
+        return k, {"chunks": mk.chunks(loop_bits(x, nb)), "noise": (m.FS, x), "loop": True}
+    nb = int(len(x) / m.FS * m.CLOCK / rb)
+    return k, {"chunks": mk.chunks(mk.segment_bits(SHAPE, x, nb, fs=m.FS)), "noise": (m.FS, x)}
+
+
+def build(cache):
+    data = pickle.load(open(cache, "rb")) if os.path.exists(cache) else {}
+    targets, plays = al2.sounds()
+    todo = []
+    for k, (kind, x) in targets.items():
+        if kind == "noise" and len(x) > CAP * m.FS:
+            targets[k] = ("loop", x)
+        if k not in data:
+            todo.append((k, targets[k]))
+    if todo:
+        with multiprocessing.get_context("fork").Pool(int(os.environ.get("AL2_JOBS", "8"))) as pool:
+            for k, d in pool.imap_unordered(encode, todo):
+                data[k] = d
+                pickle.dump(data, open(cache, "wb"))
+                print(f"  {k}: {len(d['chunks'])} bytes ({len(data)}/{len(targets)})", file=sys.stderr)
+    if "--" not in data:
+        data["--"] = {"chunks": mk.chunks(mk.steady_bits(SHAPE, None)[0])}
+    for name in ("BI", "BO"):
+        if name not in data:
+            data[name] = al2.breath(SHAPE, name == "BO")
+    pickle.dump(data, open(cache, "wb"))
+    return data, plays
+
+
+def play_of(labels, plays, data):
+    rb = sum(mk.ROUT)
+    out = []
+    for lab in labels:
+        for key, n in plays[al2.LABELS.index(lab)]:
+            if key is None:
+                out += al2.ph.silence(n)
+            elif data[key].get("loop"):         # (a loop: whole, the first piece from part way in)
+                L = len(data[key]["chunks"])
+                total = int(len(data[key]["noise"][1]) / m.FS * m.CLOCK / rb)
+                k, r = divmod(total, L)
+                if r > 10:
+                    out.append((key, L - r))
+                out += [(key, 0)] * k
+            else:
+                out += [(key, 0)] * n
+    return out
+
+
+def decb(path, load, data, exec_=None):
+    """a DECB binary (what LOADM reads): one segment, then the end record"""
+    out = bytearray()
+    for i in range(0, len(data), 0xFF00):
+        part = data[i:i + 0xFF00]
+        out += bytes([0, len(part) >> 8, len(part) & 255, (load + i) >> 8, (load + i) & 255]) + part
+    e = load if exec_ is None else exec_
+    out += bytes([0xFF, 0, 0, e >> 8, e & 255])
+    open(path, "wb").write(out)
+
+
+INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
+20 PRINT:PRINT "WRITES THE VOICE INTO THE"
+30 PRINT "MCX32-SD'S FLASH, BANKS 7-15."
+40 PRINT "(BANKS 0-5 ARE NEVER TOUCHED.)"
+50 PRINT:PRINT "PRESS Y TO INSTALL, ANY OTHER"
+60 PRINT "KEY TO CANCEL."
+70 A$=INKEY$:IF A$="" THEN 70
+80 IF A$<>"Y" THEN PRINT "CANCELLED.":END
+90 LOADM "VERIFY"
+100 FOR B=7 TO 15
+110 F$="VOICE"+MID$(STR$(B),2)
+120 PRINT "BANK";B;
+130 LOADM F$
+140 KILL MEM @B
+150 WRITE MEM @B,20480,0,8192
+160 POKE 32752,B:EXEC 32768
+170 IF PEEK(32753)<>0 THEN PRINT " FAILED!":END
+180 PRINT " OK"
+190 NEXT
+200 PRINT:PRINT "THE VOICE IS INSTALLED."
+210 PRINT "TO HEAR IT: RUNM";CHR$(34);"SAYAL2";CHR$(34)
+'''
+
+
+def verify_asm(path):
+    """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF; result at
+    32753: 0 the same, 1 not"""
+    open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF
+                cpu     6801
+                org     $8000
+                tpa
+                psha
+                sei
+                ldaa    $06
+                psha
+                ldaa    $7FF0
+                staa    $06
+                clr     $7FF1
+                ldx     #$C000
+                stx     $7FF2
+                ldx     #$5000
+-               ldaa    0,x
+                pshx
+                ldx     $7FF2
+                cmpa    0,x
+                bne     bad
+                inx
+                stx     $7FF2
+                pulx
+                inx
+                cpx     #$7000
+                bne     -
+                bra     out
+bad:            pulx
+                ldaa    #1
+                staa    $7FF1
+out:            pula
+                staa    $06
+                pula
+                tap
+                rts
+''')
+
+
+def main():
+    global SHAPE
+    SHAPE, out, card = sys.argv[1:4]
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(card, exist_ok=True)
+    data, plays = build(os.path.join(out, "al2card.cache"))
+    play, labels_all = [("BI", 0)], []
+    for text in al2.SENTENCES:
+        labels = al2.cts(text)
+        labels_all += labels
+        play += play_of(labels, plays, data)
+    play.append(("BO", 0))
+    sounds = {k: d["chunks"] for k, d in data.items()}
+    where = banked.pack(sounds)
+    used = sum(len(c) + 1 for c in sounds.values())
+    print(f"voice: {len(sounds)} sounds, {used} bytes in banks {banked.BANKS[0]}-{banked.BANKS[-1]} "
+          f"({len(banked.BANKS) * 8192} bytes); play list {len(play)} entries ({3 * len(play)} bytes)")
+    for b, img in banked.images(sounds, where, finals={"BO"}).items():
+        decb(os.path.join(card, f"VOICE{b}.BIN"), 0x5000, bytes(img))
+    open(os.path.join(card, "INSTALL.BAS"), "w", newline="\r\n").write(INSTALL)
+    verify_asm(os.path.join(out, "verify.asm"))
+    subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)
+    subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "verify.p"),
+                    os.path.join(card, "VERIFY.BIN"), "8000", "8000-80FF"], check=True, capture_output=True)
+    banked.program(play, where, os.path.join(out, "sayal2.asm"), final="BO")
+    subprocess.run(["asl", "-q", "-L", "-U", "sayal2.asm"], cwd=out, check=True)
+    subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "sayal2.p"),
+                    os.path.join(card, "SAYAL2.BIN"), "0400", "0400-1FFF", "6000-A1FF"], check=True,
+                   capture_output=True)
+    tl = os.path.join(out, "al2.tl")
+    mk.timeline(sounds, play, tl, final="BO")
+    al2.render(tl, os.path.join(out, "al2_real_tv.wav"))
+
+
+if __name__ == "__main__":
+    main()

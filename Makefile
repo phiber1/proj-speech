@@ -11,6 +11,9 @@
 #   make al2        the SP0256-AL2's voice in our 1-bit form: its frames (build/sp0256frames), sentences
 #                   through the CTS256A-AL2 emulator (build/cts256), rendered by the player's model
 #                   beside the SP0256 emulator's own output (build/al2/)
+#   make al2card    the AL2 voice for the card, in flash: build/sd-al2/ (INSTALL.BAS: banks 7-15;
+#                   SAYAL2.BIN: the test sentences from flash); make al2card-test: installed and
+#                   played headless, compared (build/al2card/)
 #   make banktest   build/sd-flash/BANKTEST.BIN: the MCX32-SD's 16 flash banks at a glance (RUNM"BANKTEST")
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
@@ -149,4 +152,13 @@ build/sd-flash/BANKTEST.BIN: build/flash/banktest.p build/p2decb
 
 banktest: build/sd-flash/BANKTEST.BIN
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest
+al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish build/p2decb
+	$(NICE) python3 tools/al2card.py build/shape build/al2card build/sd-al2 2>/dev/null
+
+al2card-test: al2card
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-al2 \
+	    frames:150 'type:RUN "INSTALL"\n' frames:120 hold:Y,10 frames:2400 \
+	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
+	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test
