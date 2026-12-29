@@ -37,7 +37,7 @@ def bench():
         f.write(lines(texts))
         path = f.name
     try:
-        out = subprocess.run([os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"), "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"),
+        out = subprocess.run([os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"), "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"), "out:" + tempfile.gettempdir(),
                               "frames:10", f"load:{RAW},0400", f"load:{path},5000", "pc:0400",
                               f"cprof:{FRAMES}", "mem:8000,4096"], capture_output=True, text=True, timeout=600).stdout
     finally:
@@ -56,7 +56,7 @@ def run(batch):
         f.write(data)
         path = f.name
     try:
-        out = subprocess.run([os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"), "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"),
+        out = subprocess.run([os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"), "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"), "out:" + tempfile.gettempdir(),
                               "frames:10", f"load:{RAW},0400", f"load:{path},5000", "pc:0400",
                               f"frames:{FRAMES}", "mem:8000,12032"], capture_output=True, text=True, timeout=600).stdout
     finally:

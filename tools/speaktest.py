@@ -12,6 +12,7 @@ Public domain (Unlicense)."""
 import os
 import re
 import subprocess
+import tempfile
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -78,7 +79,7 @@ def main():
             names[(b, a + sk)] = (n, sk)
     # (the play list's end: SPEAK's, from BASIC's stack, read once it runs)
     args = [os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"),
-            "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"), "sd:" + card,
+            "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"), "sd:" + card, "out:" + tempfile.gettempdir(),
             "frames:150", 'type:RUN "INSTALL"\n', "frames:120", "hold:Y,10", "frames:2400",
             'type:RUNM"SPEAK"\n', "frames:200", f"mem:{sym['s_pend']:04X},2"]
     pend = int("".join(re.findall(r"mem [0-9A-F]{4}: ([0-9A-F]{2}) ([0-9A-F]{2})",

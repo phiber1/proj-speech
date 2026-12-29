@@ -55,7 +55,7 @@ build/test.raw: build/test.p
 	p2bin -q -r '$$4200-$$ABFF' $< $@
 
 vstest: build/test.raw
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin out:build \
 	    frames:100 load:build/test.raw,4200 pc:5000 audio:build/vm.raw frames:400 >/dev/null
 	$(NICE) python3 tools/vstest.py build/test.tl build/vm.raw build
 
@@ -73,7 +73,7 @@ build/word.raw: build/word.p
 
 word: build/word.raw
 	mkdir -p build/word
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin out:build \
 	    frames:100 load:build/word.raw,4200 pc:5000 audio:build/word/vm.raw frames:150 >/dev/null
 	$(NICE) python3 tools/vstest.py build/word.tl build/word/vm.raw build/word
 
@@ -91,7 +91,7 @@ build/phrase.raw: build/phrase.p
 
 phrase: build/phrase.raw
 	mkdir -p build/phrase
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin out:build \
 	    frames:100 load:build/phrase.raw,4200 pc:5000 audio:build/phrase/vm.raw frames:200 >/dev/null
 	$(NICE) python3 tools/vstest.py build/phrase.tl build/phrase/vm.raw build/phrase
 
@@ -114,7 +114,7 @@ build/sd-voice/SAY.BIN: build/voice.p build/p2decb
 
 voice: build/sd-voice/SAY.BIN
 	mkdir -p build/voice
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-voice \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-voice out:build \
 	    frames:150 'type:LOADM"SAY"\n' frames:300 audio:build/voice/vm.raw 'type:EXEC\n' frames:1500 >/dev/null
 	$(NICE) python3 tools/vstest.py build/voice.tl build/voice/vm.raw build/voice
 
@@ -164,7 +164,7 @@ al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish
 	$(NICE) python3 tools/al2card.py build/shape build/al2card build/sd-al2 2>/dev/null
 
 al2card-test: al2card
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-al2 \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-al2 out:build \
 	    frames:150 'type:RUN "INSTALL"\n' frames:120 hold:Y,10 frames:2400 \
 	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
 	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
