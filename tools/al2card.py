@@ -159,32 +159,52 @@ def decb(path, load, data, exec_=None):
 INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 20 PRINT:PRINT "WRITES THE VOICE INTO THE"
 30 PRINT "MCX32-SD'S FLASH, BANKS 7-15."
-40 PRINT "(BANKS 0-5 ARE NEVER TOUCHED.)"
-50 PRINT:PRINT "PRESS Y TO INSTALL, ANY OTHER"
-60 PRINT "KEY TO CANCEL."
-70 A$=INKEY$:IF A$="" THEN 70
-80 IF A$<>"Y" THEN PRINT "CANCELLED.":END
-90 LOADM "VERIFY"
-100 FOR B=7 TO 15
-110 F$="VOICE"+MID$(STR$(B),2)
-120 PRINT "BANK";B;
-130 LOADM F$
-140 KILL MEM @B
-150 WRITE MEM @B,20480,0,8192
-160 POKE 32752,B:EXEC 32768
-170 IF PEEK(32753)<>0 THEN PRINT " FAILED!":END
-180 PRINT " OK"
-190 NEXT
-200 PRINT:PRINT "THE VOICE IS INSTALLED."
-210 PRINT "TO HEAR IT: RUNM";CHR$(34);"SAYAL2";CHR$(34)
-220 PRINT "TO TYPE AND HEAR: RUNM";CHR$(34);"SPEAK";CHR$(34)
+40 PRINT "(BANKS 0-6 ARE NEVER TOUCHED.)"
+50 PRINT:PRINT "CHECKING BANKS 7-15..."
+60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$=""
+70 FOR B=7 TO 15
+80 F$="VOICE"+MID$(STR$(B),2):LOADM F$
+90 POKE 32752,B:EXEC 32768:S(B)=2
+100 IF PEEK(32753)=0 THEN S(B)=0:N=N+1
+110 IF S(B)=2 AND PEEK(32754)=1 THEN S(B)=1
+120 IF S(B)=2 THEN O=O+1:O$=O$+STR$(B)
+130 NEXT
+140 IF N=9 THEN PRINT "THE VOICE IS ALREADY INSTALLED.":GOTO 400
+150 PRINT:PRINT "PRESS Y TO INSTALL, ANY OTHER"
+160 PRINT "KEY TO CANCEL."
+170 GOSUB 500:IF A$<>"Y" THEN 520
+180 IF O=0 THEN 260
+190 PRINT:PRINT "WARNING! BANK(S)";O$
+200 PRINT "HOLD OTHER DATA. INSTALLING"
+210 PRINT "ERASES IT FOR GOOD."
+220 PRINT "ERASE IT? (Y/N)"
+230 GOSUB 500:IF A$<>"Y" THEN 520
+260 PRINT
+270 FOR B=7 TO 15
+280 PRINT "BANK";B;
+290 IF S(B)=0 THEN PRINT " OK (ALREADY THERE)":GOTO 360
+300 F$="VOICE"+MID$(STR$(B),2):LOADM F$
+310 KILL MEM @B
+320 WRITE MEM @B,20480,0,8192
+330 POKE 32752,B:EXEC 32768
+340 IF PEEK(32753)<>0 THEN PRINT " FAILED!":END
+350 PRINT " OK"
+360 NEXT
+370 PRINT:PRINT "THE VOICE IS INSTALLED."
+400 PRINT "TO HEAR IT: RUNM";CHR$(34);"SAYAL2";CHR$(34)
+410 PRINT "TO TYPE AND HEAR: RUNM";CHR$(34);"SPEAK";CHR$(34)
+420 END
+500 A$=INKEY$:IF A$<>"" THEN 500
+510 A$=INKEY$:IF A$="" THEN 510
+515 RETURN
+520 PRINT "CANCELLED. NOTHING WAS CHANGED.":END
 '''
 
 
 def verify_asm(path):
-    """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF; result at
-    32753: 0 the same, 1 not"""
-    open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF
+    """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF: at 32753
+    0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not"""
+    open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF, and empty or not
                 cpu     6801
                 org     $8000
                 tpa
@@ -194,26 +214,30 @@ def verify_asm(path):
                 psha
                 ldaa    $7FF0
                 staa    $06
-                clr     $7FF1
+                clr     $7FF1           ; (0: the same so far)
+                ldaa    #1
+                staa    $7FF2           ; (1: empty so far)
                 ldx     #$C000
-                stx     $7FF2
+                stx     $7FF4
                 ldx     #$5000
 -               ldaa    0,x
                 pshx
-                ldx     $7FF2
-                cmpa    0,x
-                bne     bad
-                inx
-                stx     $7FF2
+                ldx     $7FF4
+                ldab    0,x
+                cmpb    #$FF
+                beq     +
+                clr     $7FF2           ; (a byte not $FF: not empty)
++               cba
+                beq     +
+                ldab    #1
+                stab    $7FF1           ; (a byte not the file's: not the same)
++               inx
+                stx     $7FF4
                 pulx
                 inx
                 cpx     #$7000
                 bne     -
-                bra     out
-bad:            pulx
-                ldaa    #1
-                staa    $7FF1
-out:            pula
+                pula
                 staa    $06
                 pula
                 tap

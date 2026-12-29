@@ -15,6 +15,8 @@
 #                   SAYAL2.BIN: the test sentences from flash); make al2card-test: installed and
 #                   played headless, compared (build/al2card/); SPEAK.BIN too: type a line, hear it
 #                   (src/say.asm: the CTS rules in 6803 code, then the voice from flash)
+#   make install-test INSTALL in VMC10 in each case: a fresh board, run again, another program's
+#                   data in a bank (answered N: nothing changed; Y: installed), the flash read back
 #   make speak-test SPEAK in VMC10: the voice installed, lines typed; each play list it makes
 #                   compared byte for byte with the same plan in Python, the first line's sound with
 #                   the model's, BREAK back to BASIC
@@ -165,9 +167,12 @@ al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish
 
 al2card-test: al2card
 	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-al2 out:build \
-	    frames:150 'type:RUN "INSTALL"\n' frames:120 hold:Y,10 frames:2400 \
+	    frames:150 'type:RUN "INSTALL"\n' frames:900 hold:Y,6 frames:2700 \
 	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
 	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
+
+install-test: al2card
+	$(NICE) python3 tools/installtest.py build/sd-al2
 
 speak-test: al2card
 	mkdir -p build/al2card/speak
@@ -191,4 +196,4 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test speak-test cts-check cts-asm
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm

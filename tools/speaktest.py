@@ -80,7 +80,7 @@ def main():
     # (the play list's end: SPEAK's, from BASIC's stack, read once it runs)
     args = [os.path.join(VMC10, "build", "headless"), os.path.join(VMC10, "roms", "MC10.BIN"),
             "mcx32sd:" + os.path.join(VMC10, "roms", "mcx32sd_flash.bin"), "sd:" + card, "out:" + tempfile.gettempdir(),
-            "frames:150", 'type:RUN "INSTALL"\n', "frames:120", "hold:Y,10", "frames:2400",
+            "frames:150", 'type:RUN "INSTALL"\n', "frames:900", "hold:Y,6", "frames:2700",
             'type:RUNM"SPEAK"\n', "frames:200", f"mem:{sym['s_pend']:04X},2"]
     pend = int("".join(re.findall(r"mem [0-9A-F]{4}: ([0-9A-F]{2}) ([0-9A-F]{2})",
                                   subprocess.run(args, capture_output=True, text=True).stdout)[0]), 16)
