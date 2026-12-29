@@ -16,6 +16,8 @@
 #                   played headless, compared (build/al2card/)
 #   make cts-check  tools/cts.py (the CTS256A-AL2's rules in Python) against the CTS256A-AL2
 #                   emulator: every dictionary word and 1500 mixed lines (build/ctsref/)
+#   make cts-asm    src/cts.asm (the rules in 6803 code) against tools/cts.py in VMC10, the same
+#                   lines; then its speed (cycles per character, the test sentences)
 #   make banktest   build/sd-flash/BANKTEST.BIN: the MCX32-SD's 16 flash banks at a glance (RUNM"BANKTEST")
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
@@ -170,4 +172,15 @@ cts-check: build/ctsref/ref.tsv tools/cts.py tools/ctscheck.py
 	python3 tools/ctscheck.py build/ctsref/ref.tsv 5
 	python3 tools/ctscheck.py build/ctsref/sref.tsv 5
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test cts-check
+build/cts_rules.inc: tools/ctstab.py tools/cts.py tools/al2.py SP0256_CTS256A-AL2/RULES.TXT | build
+	python3 tools/ctstab.py $@
+
+build/ctstest.raw: src/ctstest.asm src/cts.asm build/cts_rules.inc
+	cd build && cpp -E -P -w -x assembler-with-cpp -I../src -I. ../src/ctstest.asm -o ctstest.s \
+	    && asl -q -L -U -olist ctstest.lst -o ctstest.p ctstest.s && p2bin -q -r '$$0400-$$1FFF' ctstest.p ctstest.raw
+
+cts-asm: build/ctstest.raw build/ctsref/ref.tsv
+	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
+	$(NICE) python3 tools/ctsasm.py --bench
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test cts-check cts-asm

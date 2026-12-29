@@ -51,7 +51,7 @@ def load(path=RULES):
             g = m.group(1)
             groups[g] = []
             continue
-        m = re.match(r"[0-9A-F]{4}:\s+(.*?)\[(.*?)\](.*?) = \[(.*?)\]\s*$", ln)
+        m = re.match(r"[0-9A-F]{4}:\s+(.*?)\[(.*?)\](.*?) = \[([^\]]*)\]", ln)   # (a comment may follow)
         if m and g:
             groups[g].append((m.group(1), m.group(2), m.group(3), m.group(4).split()))
     return groups
