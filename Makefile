@@ -14,6 +14,8 @@
 #   make al2card    the AL2 voice for the card, in flash: build/sd-al2/ (INSTALL.BAS: banks 7-15;
 #                   SAYAL2.BIN: the test sentences from flash); make al2card-test: installed and
 #                   played headless, compared (build/al2card/)
+#   make cts-check  tools/cts.py (the CTS256A-AL2's rules in Python) against the CTS256A-AL2
+#                   emulator: every dictionary word and 1500 mixed lines (build/ctsref/)
 #   make banktest   build/sd-flash/BANKTEST.BIN: the MCX32-SD's 16 flash banks at a glance (RUNM"BANKTEST")
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
@@ -161,4 +163,11 @@ al2card-test: al2card
 	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
 	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test
+build/ctsref/ref.tsv: build/cts256 tools/ctsref/make_ref.sh tools/ctsref/run1.sh tools/ctsref/sentences.py
+	tools/ctsref/make_ref.sh build/ctsref
+
+cts-check: build/ctsref/ref.tsv tools/cts.py tools/ctscheck.py
+	python3 tools/ctscheck.py build/ctsref/ref.tsv 5
+	python3 tools/ctscheck.py build/ctsref/sref.tsv 5
+
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test cts-check
