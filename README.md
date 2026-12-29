@@ -7,19 +7,22 @@ For an MC-10 with the MCX32-SD (the voice lives in its flash).
 
 ## Using it
 
-The card files are built into `build/sd-al2/`. Copy them to the
-MCX32-SD's card, then:
+The release is in `release/`: the card's files and a one-page guide,
+`speak.pdf`. Copy the `.BAS` and `.BIN` files to the MCX32-SD's card,
+then:
 
 1. `RUN "INSTALL"` once. It writes the voice (about 70 KB) into flash
-   banks 7-15, checking each bank as it goes. Banks 0-5 (the firmware)
-   are never touched, and the voice stays there across power-offs.
+   banks 7-15, checking each bank as it goes. Banks 0-6 are never
+   touched, and the voice stays there across power-offs. If any of banks
+   7-15 already holds something else, INSTALL names it and asks again
+   before erasing it; any answer but Y changes nothing.
 2. `RUNM"SPEAK"`: type a line (up to 128 characters, edited with the same
    keys as BASIC's INPUT) and press ENTER to hear it. Numbers, money,
    percent signs and punctuation are read as the CTS256A-AL2 reads them.
    BREAK returns to BASIC.
 
-`RUNM"SAYAL2"` speaks a few test sentences. `BANKTEST.BIN` (`make
-banktest`) shows what is in each of the 16 flash banks.
+`RUNM"SAYAL2"` speaks a few test sentences. `RUNM"BANKTEST"` shows what
+is in each of the 16 flash banks.
 
 ## How it works
 
@@ -50,7 +53,9 @@ emulator: clone it into `SP0256_CTS256A-AL2/` (it is built natively
 with the shims in `tools/sp0256shim/`).
 
 ```
+make release        release/: the card files and speak.pdf (make docs: the PDF, by headless Chromium)
 make al2card        the card files, in build/sd-al2/
+make install-test   INSTALL in VMC10: a fresh board, run again, another program's data in a bank
 make speak-test     SPEAK in VMC10: lines typed, each play list checked, the sound compared
 make al2card-test   INSTALL and SAYAL2 in VMC10
 make cts-check      tools/cts.py (the rules in Python) against the CTS256A-AL2 emulator

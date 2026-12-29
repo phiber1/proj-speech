@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SPEAK</title>
+<!-- The one-pager: "make docs" renders it to docs/speak.pdf (US Letter)
+     with headless Chromium; the pictures come from tools/shots.py. -->
+<style>
+  @page { size: 8.5in 11in; margin: 0; }
+  :root {
+    --night: #0d1210; --green: #2fd62f; --leaf: #1f9a2a; --red: #b8402a;
+    --ink: #1c2030; --soft: #5a6078; --paper: #fbfaf6; --tint: #ecf6ec; --warm: #fbf1e6; --amber: #e0864a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 8.5in; height: 11in; overflow: hidden; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 9pt/1.36 "Noto Sans", "DejaVu Sans", sans-serif;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--night); color: #fff; flex-shrink: 0;
+    padding: 0.26in 0.5in 0.18in; border-bottom: 0.1in solid var(--green);
+  }
+  .tag .kicker { color: var(--green); font-weight: 700; letter-spacing: 0.16em; font-size: 8pt; text-transform: uppercase; }
+  .tag h1 { font: 800 17pt/1.15 "Noto Sans Display", "Noto Sans", sans-serif; margin: 3px 0 4px; }
+  .tag p { color: #d8d8d8; font-size: 9.4pt; }
+  .strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.16in; margin-top: 0.16in; }
+  figure img { width: 100%; display: block; image-rendering: pixelated; border: 2px solid #3a3a3a; }
+  figcaption { font-size: 7.6pt; color: #bbbbbb; margin-top: 3px; text-align: center; }
+
+  main { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3in; padding: 0.16in 0.5in 0.04in; }
+  section { margin-bottom: 0.12in; }
+  h2 {
+    font: 800 11pt/1.2 "Noto Sans Display", "Noto Sans", sans-serif; letter-spacing: 0.04em;
+    color: var(--red); text-transform: uppercase; margin: 0 0 5px;
+  }
+  p + p { margin-top: 5px; }
+  ul { list-style: none; }
+  li { padding-left: 13px; position: relative; margin-bottom: 3px; }
+  li::before { content: ""; position: absolute; left: 1px; top: 0.52em; width: 6px; height: 6px; background: var(--green); border: 1px solid var(--leaf); transform: rotate(45deg); }
+  kbd {
+    display: inline-block; min-width: 1.6em; padding: 0 4px; text-align: center;
+    font: 700 8.4pt/1.5 "DejaVu Sans Mono", monospace; background: #fff;
+    border: 1px solid #b8bcc8; border-bottom-width: 2px; border-radius: 3px;
+  }
+  .box { background: var(--tint); border-left: 4px solid var(--leaf); padding: 7px 10px; }
+  .warm { background: var(--warm); border-left-color: var(--amber); }
+  .story p { font-style: italic; }
+  code { font: 8.6pt "DejaVu Sans Mono", monospace; background: #fff; border: 1px solid #dcdee6; padding: 0 3px; border-radius: 2px; }
+  .files { font: 8.2pt/1.5 "DejaVu Sans Mono", monospace; }
+  footer { flex-shrink: 0; padding: 0.08in 0 0.22in; color: var(--soft); font-size: 7.8pt; display: flex; justify-content: space-between; gap: 0.3in; border-top: 1px solid #e2e3ea; margin: 0 0.5in; }
+</style>
+</head>
+<body>
+<header>
+  <div class="tag">
+    <div class="kicker">An Abene program for the TRS-80 MC-10 with the MCX32-SD</div>
+    <h1>SPEAK: The SP0256-AL2 Voice for the MC-10</h1>
+    <p>Type a line and hear it, in the voice of the speech chip Radio Shack sold in the 1980s, with no speech chip at all.</p>
+  </div>
+  <div class="strip">
+    <figure><img src="img/speak.png" alt="SPEAK"><figcaption>Type it, hear it</figcaption></figure>
+    <figure><img src="img/install.png" alt="INSTALL"><figcaption>The voice goes into flash, once</figcaption></figure>
+    <figure><img src="img/banktest.png" alt="BANKTEST"><figcaption>BANKTEST: banks 7-15 hold the voice</figcaption></figure>
+  </div>
+</header>
+
+<main>
+  <div>
+    <section class="story">
+      <h2>Full circle</h2>
+      <p>When I was about twelve, I walked into my local Radio Shack with money I had saved myself and
+      bought two chips: the General Instrument SP0256-AL2 speech processor, and its companion, the
+      CTS256A-AL2 text-to-speech controller. I still have them both.</p>
+      <p>I built the sample circuit from the datasheet, fed the speech through an LM386 amplifier with a
+      10K volume pot to a little 2-inch speaker, and connected it to my MC-10 over the serial port. The
+      MC-10 sent a line of text, and the chips spoke it: "code to speech", as they called it. It was
+      amazing.</p>
+      <p>Radio Shack gave the world the MC-10, and it also sold these two chips. SPEAK brings them
+      together again, with no extra hardware at all: the same voice and the same rules, running on the
+      MC-10 itself and played through its own one-bit sound. Like coming full circle.</p>
+    </section>
+
+    <section>
+      <h2>What you need</h2>
+      <ul>
+        <li>A TRS-80 MC-10 with the MCX32-SD (its flash, MCX BASIC and SD card).</li>
+        <li>A TV or monitor with sound.</li>
+        <li>These files on the SD card:
+          <div class="files">INSTALL.BAS VERIFY.BIN VOICE7.BIN ... VOICE15.BIN<br>SPEAK.BIN SAYAL2.BIN BANKTEST.BIN</div></li>
+      </ul>
+      <p>It also runs in the VMC10 emulator for Linux, started with <code>--mcx32sd</code>.</p>
+    </section>
+
+    <section>
+      <h2>Installing the voice (once)</h2>
+      <p>Type <code>RUN "INSTALL"</code>. It checks flash banks 7-15, asks you to confirm, and writes
+      the voice (70 KB) into them, checking each bank as it goes. It takes about a minute. The voice
+      stays in flash when the power is off, so you only install it once.</p>
+      <div class="box">
+        <p>INSTALL never touches banks 0-6, where the MCX32-SD keeps its firmware and BASIC. If any of
+        banks 7-15 already holds something else, it tells you which, and asks again before erasing it.
+        Answer anything but <kbd>Y</kbd> and nothing is changed. <code>RUNM"BANKTEST"</code> shows
+        what is in your banks.</p>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Speaking</h2>
+      <p>Type <code>RUNM"SPEAK"</code>, then a line of up to 128 characters (edited as in BASIC), and
+      press <kbd>ENTER</kbd>. <kbd>BREAK</kbd> returns to BASIC.</p>
+      <ul>
+        <li>Numbers, money, percentages and punctuation are read as the CTS256A-AL2 reads them.</li>
+        <li>Commas and periods make pauses, as they should.</li>
+        <li>A long line is spoken in parts, with a breath at a comma or the end of a sentence.</li>
+        <li><code>RUNM"SAYAL2"</code> speaks a few sample sentences.</li>
+      </ul>
+    </section>
+
+    <section class="box warm">
+      <h2>Just like the real chip</h2>
+      <p>The SP0256-AL2 was never perfect, and it isn't here either. Some sounds come out weak, like the
+      D at the end of WORD or the G in GAME. Do what we did back then: spell it the way it should sound.
+      Typing GGAME firms up the G.</p>
+    </section>
+
+    <section>
+      <h2>How it works</h2>
+      <p>There is no speech chip and no added sound hardware: just the MC-10's one-bit speaker, set
+      about 145,000 times a second.</p>
+      <p>The voice is the SP0256-AL2's own. Every sound was made from the chip's own parameters, worked out
+      ahead of time on a modern computer, and stored in the MCX32-SD's flash.</p>
+      <p>The CTS256A-AL2's 432 English rules run in 6803 code on the MC-10. They match the chip on every
+      word of a 63,875-word dictionary.</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <span>Tested in the VMC10 emulator; reports from real hardware are welcome.
+  The voice's parameters come from GmEsoft's SP0256 / CTS256A-AL2 emulator.</span>
+  <span style="white-space: nowrap">Public domain &middot; github.com/phiber1/proj-speech</span>
+</footer>
+</body>
+</html>

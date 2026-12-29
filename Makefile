@@ -24,6 +24,9 @@
 #                   emulator: every dictionary word and 1500 mixed lines (build/ctsref/)
 #   make cts-asm    src/cts.asm (the rules in 6803 code) against tools/cts.py in VMC10, the same
 #                   lines; then its speed (cycles per character, the test sentences)
+#   make release    release/: the card's files (INSTALL, the voice, SPEAK, SAYAL2, BANKTEST) and
+#                   speak.pdf (make docs: the one-pager, by headless Chromium; make shots: its
+#                   pictures); make run-release: VMC10 on a card of exactly those files
 #   make banktest   build/sd-flash/BANKTEST.BIN: the MCX32-SD's 16 flash banks at a glance (RUNM"BANKTEST")
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
@@ -178,6 +181,32 @@ speak-test: al2card
 	mkdir -p build/al2card/speak
 	$(NICE) python3 tools/speaktest.py build/shape build/al2card build/sd-al2
 
+# docs: the one-pager (docs/onepager.html) to docs/speak.pdf with headless
+# Chromium (the pictures in docs/img come from tools/shots.py: make shots)
+CHROME  ?= chromium
+docs: docs/speak.pdf
+docs/speak.pdf: docs/onepager.html $(wildcard docs/img/*.png) | build
+	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
+	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
+shots: al2card build/sd-flash/BANKTEST.BIN
+	$(NICE) python3 tools/shots.py build/sd-al2 build/sd-flash/BANKTEST.BIN
+
+# release: every file the card needs, under its card name, and the one-pager,
+# in release/ (kept in the repository)
+RELEASE_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,7 8 9 10 11 12 13 14 15,VOICE$(b).BIN) SPEAK.BIN SAYAL2.BIN
+release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
+	rm -rf release
+	mkdir -p release
+	cp $(addprefix build/sd-al2/,$(RELEASE_FILES)) release/
+	cp build/sd-flash/BANKTEST.BIN release/
+	cp docs/speak.pdf release/speak.pdf
+	@ls release | wc -l | xargs echo "release/:" && du -sh release | cut -f1
+run-release:
+	rm -rf build/sd-release
+	mkdir -p build/sd-release
+	cp release/*.BAS release/*.BIN build/sd-release/
+	$(EMU) --mcx32sd --sd build/sd-release
+
 build/ctsref/ref.tsv: build/cts256 tools/ctsref/make_ref.sh tools/ctsref/run1.sh tools/ctsref/sentences.py
 	tools/ctsref/make_ref.sh build/ctsref
 
@@ -196,4 +225,4 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm docs shots release run-release
