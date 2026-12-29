@@ -21,6 +21,10 @@ then:
    percent signs and punctuation are read as the CTS256A-AL2 reads them.
    BREAK returns to BASIC.
 
+Like the real chip, SPEAK gets some words wrong, and reads numbers digit
+by digit. [TIPS.md](TIPS.md) lists the common ones and the spellings that
+fix them.
+
 `RUNM"SAYAL2"` speaks a few test sentences. `RUNM"BANKTEST"` shows what
 is in each of the 16 flash banks.
 
