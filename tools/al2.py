@@ -37,6 +37,8 @@ mk.NBYTES = 218                 # (218 x 37 + 74 = 8140 cycles: 109.94 Hz, the A
 mk.F_HI = 109.94                # (one pitch: no skipping, the polish serves the one loop)
 mk.PRE_MIN, mk.PRE_MAX = 0, 88  # (the period's start: anywhere in it)
 PER = 91                        # the AL2's pitch period (10 kHz samples)
+VARIANT = os.environ.get("AL2_VARIANT", "limit")    # the level's handling (see sounds())
+LEVEL = float(os.environ.get("AL2_LEVEL", "0.2"))   # the median voiced period's rms against full scale
 LABELS = ("PA1 PA2 PA3 PA4 PA5 OY AY EH KK3 PP JH NN1 IH TT2 RR1 AX MM TT1 DH1 IY EY DD1 UW1 AO AA YY2 AE HH1 "
           "BB1 TH UH UW2 AW DD2 GG3 VV GG1 SH ZH RR2 FF KK2 KK1 ZZ NG LL WW XR WH YY1 CH ER1 ER2 OW DH2 SS NN2 "
           "HH2 OR AR YR GG2 EL BB2").split()
@@ -107,8 +109,44 @@ def sounds():
                     raw[vkeys[sig]] = ("period", emph(x))
                 play.append((vkeys[sig], rpt))
         plays[code] = play
-    peak = max(max(abs(v) for v in x) for _, x in raw.values())
-    return {k: (kind, [v / peak for v in x]) for k, (kind, x) in raw.items()}, plays
+    # the level: the impulse-struck periods peak ~20x their average (26 dB);
+    # scaled to their peaks the voice sits far down in the 1-bit stream (too
+    # soft, its noise floor near).  VARIANT "limit": the median voiced period
+    # at LEVEL (rms), each sample's excess over full scale softly rounded off
+    # (only the spikes' tips); "phase": each period's harmonics kept, their
+    # phases spread (Schroeder's) so it peaks near its average, the same
+    # gain; "peak": the loudest peak at full scale (the first try)
+    voiced = sorted(math.sqrt(sum(v * v for v in x) / len(x)) for kind, x in raw.values() if kind == "period")
+    if VARIANT == "peak":
+        g = 1 / max(max(abs(v) for v in x) for _, x in raw.values())
+    else:
+        g = LEVEL / voiced[len(voiced) // 2]
+    out = {}
+    for k, (kind, x) in raw.items():
+        x = [v * g for v in x]
+        if VARIANT == "phase" and kind == "period":
+            x = spread(x)
+        if VARIANT in ("limit", "phase"):
+            x = [math.tanh(v) if abs(v) > 0.5 else v for v in x]   # (a soft knee above half scale)
+        out[k] = (kind, x)
+    return out, plays
+
+
+def spread(x):
+    """a period with its harmonics' magnitudes kept, their phases Schroeder's
+    (low peak for its power): the same sound to the ear, mostly"""
+    n = len(x)
+    X = [sum(v * complex(math.cos(2 * math.pi * k * i / n), -math.sin(2 * math.pi * k * i / n))
+             for i, v in enumerate(x)) / n for k in range(n // 2 + 1)]
+    K = n // 2
+    y = []
+    for i in range(n):
+        acc = X[0].real
+        for k in range(1, K + 1):
+            ph = math.pi * k * (k - 1) / K
+            acc += 2 * abs(X[k]) * math.cos(2 * math.pi * k * i / n + ph) * (0.5 if 2 * k == n else 1)
+        y.append(acc)
+    return y
 
 
 SHAPE = None
@@ -192,7 +230,7 @@ def render(tl, path, over=20):
 def main():
     shape, out = sys.argv[1:3]
     os.makedirs(out, exist_ok=True)
-    data, plays = build(shape, os.path.join(ROOT, "build", "al2.cache"))
+    data, plays = build(shape, os.path.join(ROOT, "build", f"al2_{VARIANT}.cache"))
     play, labels_all = [("BI", 0)], []
     for j, text in enumerate(SENTENCES):
         labels = cts(text)
