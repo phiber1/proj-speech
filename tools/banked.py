@@ -146,6 +146,17 @@ def program(play, where, asm, code=0x0400, final=None):
             row.append(f"{b},${(a + sk) >> 8:02X},${(a + sk) & 255:02X}")
         L.append("                fcb     " + ",".join(row))
     L.append("                fcb     0,0,0")
+    L += routines()
+    open(asm, "w").write("\n".join(L) + "\n")
+
+
+def routines():
+    """the player's 64 routines ($6000-$9FFF), its control routine ($A000)
+    and its end ($A100): the labels savesp, savedp, savebnk (BASIC's state)
+    and seqp/sptmp theirs to define"""
+    M = mk.MODE
+    st = ["staa" if b else "stab" for _, b in CTL_BITS]
+    L = []
     for v in range(64):
         bits = [(v >> (5 - j)) & 1 for j in range(6)]
         s6 = ["staa" if b else "stab" for b in bits]
@@ -200,4 +211,43 @@ def program(play, where, asm, code=0x0400, final=None):
           f"                org     ${mk.ESC_END:02X}00",
           "fin:            stab    $BFFF",    # (B: the mode, the speaker off, 7 cycles after the last bit)
           "                jmp     rest"]
+    return L
+
+
+def speaker(asm):
+    """an include for a program making its play lists as it runs: speak (X:
+    a play list, 3 bytes an entry as program()'s, its last sound one that
+    ends (a final); interrupts off while it speaks, BASIC's state kept), the
+    signature (v_sig, 16 bytes) and the routines; the include's own code
+    assembles where it is put, the routines at $6000-$A1FF"""
+    M = mk.MODE
+    L = ["; made by tools/banked.py (don't edit): the banked player, speak (X: a play list)",
+         "seqp            equ     $90", "sptmp           equ     $92",
+         "speak:          tpa",
+         "                psha",
+         "                sts     savesp",
+         "                sei",
+         "                ldd     seqp",
+         "                std     savedp",
+         "                ldd     sptmp",
+         "                std     savedp+2",
+         "                ldaa    $06",
+         "                staa    savebnk",
+         "                stx     seqp",     # (the first entry played straight away)
+         "                ldab    0,x",
+         "                stab    $06",
+         "                ldx     1,x",
+         "                txs",
+         f"                ldaa    #${M | 0x80:02X}",
+         "                pulb",
+         "                stab    sp_js+1",
+         f"                ldab    #${M:02X}",
+         "sp_js:          jmp     $0000",
+         "v_sig:          fcb     " + ",".join(f"${c:02X}" for c in SIGNATURE),
+         "savesp:         rmb     2",
+         "savedp:         rmb     4",
+         "savebnk:        rmb     1",
+         "sp_here:        set     *"]
+    L += routines()
+    L += ["                org     sp_here"]
     open(asm, "w").write("\n".join(L) + "\n")

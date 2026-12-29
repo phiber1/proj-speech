@@ -10,6 +10,7 @@ CARDDIR gets:
   VOICE7..VOICE15.BIN  the banks' images (each loads at $5000, 8K)
   VERIFY.BIN           the installer's check (a bank against $5000-$6FFF)
   SAYAL2.BIN           the test player: RUNM"SAYAL2" (EXEC $0400)
+  SPEAK.BIN            type a line, hear it: RUNM"SPEAK" (src/say.asm)
 
 BUILDDIR gets the player's source, its timeline and the model's rendering
 (al2_real_tv.wav).  The voice is tools/al2.py's (its level: "limit"),
@@ -108,6 +109,42 @@ def play_of(labels, plays, data):
     return out
 
 
+def records(plays, data, where):
+    """each allophone's play list as records: [(bank, address, count)] for
+    each of the 64 (counts up to 15), and the most entries one has"""
+    out, most = [], 0
+    for lab in al2.LABELS:
+        recs = []
+        ents = play_of([lab], plays, data)
+        most = max(most, len(ents))
+        for e in ents:
+            if recs and recs[-1][0] == e and recs[-1][1] < 15:
+                recs[-1][1] += 1
+            else:
+                recs.append([e, 1])
+        out.append([(where[k][0], where[k][1] + sk, cnt) for (k, sk), cnt in recs])
+    return out, most
+
+
+def recipes(path, plays, data, where):
+    """the records (records()) for src/say.asm: v_recs, 65 addresses (the
+    64 allophones' records, then their end); a record [bank << 4 | count]
+    [address], count entries of [bank][address]; v_bi and v_bo the breaths'
+    entries (in, before speaking; out, the last)"""
+    L = ["; recipes.inc: made by tools/al2card.py (don't edit): the allophones' play lists as records"]
+    for n in ("BI", "BO"):
+        b, a = where[n]
+        L.append(f"v_{n.lower()}:           fcb     {b},${a >> 8:02X},${a & 255:02X}")
+    L.append("v_recs:")
+    L += [f"                fdb     v_r{i:02d}" for i in range(64)] + ["                fdb     v_rend"]
+    recs, most = records(plays, data, where)
+    for i, lab in enumerate(al2.LABELS):
+        row = [f"${b << 4 | cnt:02X},${a >> 8:02X},${a & 255:02X}" for b, a, cnt in recs[i]]
+        L.append(f"v_r{i:02d}:           fcb     " + ",".join(row) + f"   ; {lab}")
+    L += ["v_rend:", f"V_MOST          equ     {most}          ; (the most entries an allophone has)"]
+    open(path, "w").write("\n".join(L) + "\n")
+
+
 def decb(path, load, data, exec_=None):
     """a DECB binary (what LOADM reads): one segment, then the end record"""
     out = bytearray()
@@ -140,6 +177,7 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 190 NEXT
 200 PRINT:PRINT "THE VOICE IS INSTALLED."
 210 PRINT "TO HEAR IT: RUNM";CHR$(34);"SAYAL2";CHR$(34)
+220 PRINT "TO TYPE AND HEAR: RUNM";CHR$(34);"SPEAK";CHR$(34)
 '''
 
 
@@ -211,6 +249,16 @@ def main():
     subprocess.run(["asl", "-q", "-L", "-U", "sayal2.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "sayal2.p"),
                     os.path.join(card, "SAYAL2.BIN"), "0400", "0400-1FFF", "6000-A1FF"], check=True,
+                   capture_output=True)
+    # SPEAK.BIN: type a line, hear it (src/say.asm: the CTS rules, the recipes, the player)
+    recipes(os.path.join(out, "recipes.inc"), plays, data, where)
+    banked.speaker(os.path.join(out, "voice.inc"))
+    subprocess.run(["cpp", "-E", "-P", "-w", "-x", "assembler-with-cpp", "-I" + os.path.join(ROOT, "src"),
+                    "-I" + os.path.join(ROOT, "build"), "-I.", os.path.join(ROOT, "src", "say.asm"), "-o", "say.s"],
+                   cwd=out, check=True)
+    subprocess.run(["asl", "-q", "-L", "-U", "say.s"], cwd=out, check=True)
+    subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "say.p"),
+                    os.path.join(card, "SPEAK.BIN"), "0400", "0400-1FFF", "6000-A1FF"], check=True,
                    capture_output=True)
     tl = os.path.join(out, "al2.tl")
     mk.timeline(sounds, play, tl, final="BO")

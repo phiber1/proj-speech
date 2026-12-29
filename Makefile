@@ -13,7 +13,11 @@
 #                   beside the SP0256 emulator's own output (build/al2/)
 #   make al2card    the AL2 voice for the card, in flash: build/sd-al2/ (INSTALL.BAS: banks 7-15;
 #                   SAYAL2.BIN: the test sentences from flash); make al2card-test: installed and
-#                   played headless, compared (build/al2card/)
+#                   played headless, compared (build/al2card/); SPEAK.BIN too: type a line, hear it
+#                   (src/say.asm: the CTS rules in 6803 code, then the voice from flash)
+#   make speak-test SPEAK in VMC10: the voice installed, lines typed; each play list it makes
+#                   compared byte for byte with the same plan in Python, the first line's sound with
+#                   the model's, BREAK back to BASIC
 #   make cts-check  tools/cts.py (the CTS256A-AL2's rules in Python) against the CTS256A-AL2
 #                   emulator: every dictionary word and 1500 mixed lines (build/ctsref/)
 #   make cts-asm    src/cts.asm (the rules in 6803 code) against tools/cts.py in VMC10, the same
@@ -156,7 +160,7 @@ build/sd-flash/BANKTEST.BIN: build/flash/banktest.p build/p2decb
 
 banktest: build/sd-flash/BANKTEST.BIN
 
-al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish build/p2decb
+al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish build/p2decb build/cts_rules.inc src/say.asm src/cts.asm
 	$(NICE) python3 tools/al2card.py build/shape build/al2card build/sd-al2 2>/dev/null
 
 al2card-test: al2card
@@ -164,6 +168,10 @@ al2card-test: al2card
 	    frames:150 'type:RUN "INSTALL"\n' frames:120 hold:Y,10 frames:2400 \
 	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
 	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
+
+speak-test: al2card
+	mkdir -p build/al2card/speak
+	$(NICE) python3 tools/speaktest.py build/shape build/al2card build/sd-al2
 
 build/ctsref/ref.tsv: build/cts256 tools/ctsref/make_ref.sh tools/ctsref/run1.sh tools/ctsref/sentences.py
 	tools/ctsref/make_ref.sh build/ctsref
@@ -183,4 +191,4 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test cts-check cts-asm
+.PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test speak-test cts-check cts-asm

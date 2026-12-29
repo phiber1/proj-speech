@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """vstest.py: the playback test's timeline (tools/mktest.py) through the
 model's TV path, against what VMC10 played (headless audio: raw s16le,
-44.1 kHz): the best alignment, and how far apart they are.  Writes the
+44.1 kHz): the best alignment (to the sample, then to a cycle), and how far
+apart they are.  Writes the
 emulator's audio and the model's analog rendering as WAVs.
 
   python3 tools/vstest.py build/test.tl build/vm.raw OUTDIR
@@ -32,12 +33,26 @@ def main():
         if best is None or c > best[0]:
             best = (c, lag)
     lag = best[1]
+    # (and the rest of a sample: the model's bits later by 0-40 cycles, a sample before;
+    # a sample is 20 cycles, and half of one apart costs speech about 15 dB)
+    if lag > 0:
+        n = min(len(mod), 2 * 44100, len(vm) - lag + 1)
+
+        def misfit(off):
+            mo = m.tv(m.averaged([(t + off, v) for t, v in ev]), total + off, 4)[:n]
+            w = vm[lag - 1:lag - 1 + n]
+            g = sum(x * y for x, y in zip(mo, w)) / sum(y * y for y in w)
+            return sum((x - g * y) ** 2 for x, y in zip(mo, w))
+        off = min(range(0, 41, 2), key=misfit)
+        off = min((o for o in (off - 1, off, off + 1) if o >= 0), key=misfit)
+        lag -= 1
+        mod = m.tv(m.averaged([(t + off, v) for t, v in ev]), total + off, 4)
     a = mod[:len(vm) - lag]
     v = vm[lag:lag + len(a)]
     g = sum(x * y for x, y in zip(a, v)) / sum(y * y for y in v)
     err = sum((x - g * y) ** 2 for x, y in zip(a, v))
     sig = sum(x * x for x in a)
-    print(f"lag {lag} samples ({lag / 44100:.3f} s), gain {g:.3f}: model vs VMC10 differ by "
+    print(f"lag {lag} samples ({lag / 44100:.3f} s) and {off if best[1] > 0 else 0} cycles, gain {g:.3f}: model vs VMC10 differ by "
           f"{10 * math.log10(err / sig):.1f} dB")
     m.wav(os.path.join(d, "vmc10.wav"), vm[lag:], 12000)
     analog = m.tv(m.averaged(ev), total, 20)

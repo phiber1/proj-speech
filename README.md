@@ -1,38 +1,66 @@
 # MC-10 speech
 
-A speech synthesizer for the TRS-80 MC-10, in progress: phonemes (and, in
-time, text) spoken through the MC-10's one-bit sound, at 6 kHz, aiming
-for the quality of the classic LPC talking toys. For an MC-10 with the
-MCX32-SD.
+Text to speech on the TRS-80 MC-10, in the voice of the General
+Instrument SP0256-AL2 with the CTS256A-AL2's text-to-speech rules, and
+no speech chip: everything is played through the MC-10's one-bit sound.
+For an MC-10 with the MCX32-SD (the voice lives in its flash).
 
-## How it works (the plan)
+## Using it
 
-The heavy work is done ahead of time on a modern computer; the MC-10's
-part is reading tables. Each voiced sound is stored as one pitch period's
-samples (made offline from a model of the voice); the MC-10 plays the
-period, cut short for a higher pitch or followed by silence for a lower
-one, and turns each sample into the speaker's one bit with a sigma-delta
-modulator, four bits a sample.
+The card files are built into `build/sd-al2/`. Copy them to the
+MCX32-SD's card, then:
 
-## The first playback test
+1. `RUN "INSTALL"` once. It writes the voice (about 70 KB) into flash
+   banks 7-15, checking each bank as it goes. Banks 0-5 (the firmware)
+   are never touched, and the voice stays there across power-offs.
+2. `RUNM"SPEAK"`: type a line (up to 128 characters, edited with the same
+   keys as BASIC's INPUT) and press ENTER to hear it. Numbers, money,
+   percent signs and punctuation are read as the CTS256A-AL2 reads them.
+   BREAK returns to BASIC.
 
-`make` builds the encoder (`tools/shape.c`) and a test program for the
-MC-10 (`build/test.raw`, loaded at `$5000`): ten vowels, each from one
-stored pitch period at about 100 Hz, through the page-dispatch loop (see
-`tools/mktest.py`). `make vstest` plays it in VMC10's headless build and
-compares the result with the model; `make run` plays it in the emulator
-(it types `EXEC 20480`; the program returns to BASIC when it ends).
+`RUNM"SAYAL2"` speaks a few test sentences. `BANKTEST.BIN` (`make
+banktest`) shows what is in each of the 16 flash banks.
 
-## The model
+## How it works
 
-`tools/model.py` renders vowels the way the MC-10 would play them and the
-way a TV would sound them (the sound path as VMC10 models it), comparing
-ways of driving the one-bit speaker:
+- **The rules.** `src/cts.asm` is the CTS256A-AL2's 432 English rules in
+  6803 code: text in, SP0256-AL2 allophones out, the same as the chip.
+  Converting a line takes about 2,800 cycles a character.
+- **The voice.** The SP0256-AL2's sounds come from its own frame
+  parameters, through a model of its filter (`tools/al2.py`). Each
+  distinct pitch period and noise is stored once, as the speaker's bits.
+  The bits are worked out ahead of time (`tools/shape.c`) for the sound
+  path through the TV.
+- **The player.** A page-dispatch loop writes six speaker bits every 37
+  cycles (`tools/mktest.py`). It walks a play list of three-byte entries
+  (a flash bank, an address), switching each bank into the `$C000`
+  window as it goes (`tools/banked.py`).
+- **The program.** `src/say.asm` turns each allophone into its play-list
+  entries (a fixed recipe per allophone, from `tools/al2card.py`). A line
+  too long for one play list is spoken in parts, cut at a comma or
+  sentence pause, with a breath between the parts.
+
+## Building
+
+Needs `asl`/`p2bin` (the Macro Assembler AS), a C compiler, Python 3,
+[VMC10](https://github.com/phiber1/vmc10-linux) and the
+[MC-10 game engine](https://github.com/phiber1/mc10-game-engine) (for
+`p2decb`). The voice is taken from GmEsoft's SP0256 / CTS256A-AL2
+emulator: clone it into `SP0256_CTS256A-AL2/` (it is built natively
+with the shims in `tools/sp0256shim/`).
 
 ```
-python3 tools/model.py build/model
+make al2card        the card files, in build/sd-al2/
+make speak-test     SPEAK in VMC10: lines typed, each play list checked, the sound compared
+make al2card-test   INSTALL and SAYAL2 in VMC10
+make cts-check      tools/cts.py (the rules in Python) against the CTS256A-AL2 emulator
+make cts-asm        src/cts.asm against tools/cts.py in VMC10
 ```
+
+The rules match the CTS256A-AL2 exactly, on every word of a 63,875-word
+dictionary and on 1,500 mixed lines (capitals, numbers, punctuation).
 
 ## License
 
-Public domain (the Unlicense): see `LICENSE`.
+Public domain (the Unlicense): see `LICENSE`. The SP0256 / CTS256A-AL2
+emulator is a separate project and is not included here.
