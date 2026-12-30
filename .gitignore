@@ -2,3 +2,5 @@ build/
 __pycache__/
 SP0256_CTS256A-AL2/
 allophones_wav/
+votrax-sc01a-vhdl/
+votrax-tnt/

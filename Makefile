@@ -207,6 +207,12 @@ run-release:
 	cp release/*.BAS release/*.BIN build/sd-release/
 	$(EMU) --mcx32sd --sd build/sd-release
 
+# the Votrax SC-01: MAME's simulation, standalone (tools/sc01/sc01sim.cpp); its tables and
+# phoneme ROMs from the SC-01 FPGA repository, cloned in votrax-sc01a-vhdl/
+SC01REPO ?= votrax-sc01a-vhdl
+build/sc01sim: tools/sc01/sc01sim.cpp $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
+	g++ -O2 -Wall -std=c++17 -I$(SC01REPO)/mame-fp -o $@ $<
+
 build/ctsref/ref.tsv: build/cts256 tools/ctsref/make_ref.sh tools/ctsref/run1.sh tools/ctsref/sentences.py
 	tools/ctsref/make_ref.sh build/ctsref
 
