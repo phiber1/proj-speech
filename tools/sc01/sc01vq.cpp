@@ -1,7 +1,11 @@
 // sc01vq.cpp: a codebook of SC-01 pitch periods: K filter settings standing in
 // for all the ones speech uses (the glides between phonemes visit thousands).
 //
-//   sc01vq K MAP LOG [LOG...]
+//   sc01vq [-voiced | -noisy] K MAP LOG [LOG...]
+//
+//   -voiced / -noisy   only the settings without / with noise (fa 0 / fa > 0):
+//           the two clustered apart, each with its own budget (a noisy entry
+//           is stored as several periods, its noise different in each)
 //
 //   LOG     sc01sim -l logs: one line per pitch period (its settings)
 //   MAP     every sounding setting seen, and the codebook entry it becomes:
@@ -85,7 +89,10 @@ static double dist(const std::array<double, NB> &a, const std::array<double, NB>
 
 int main(int argc, char **argv)
 {
-	if(argc < 4) { fprintf(stderr, "usage: sc01vq K MAP LOG [LOG...]\n"); return 1; }
+	int only = 0;                                        // (1: voiced only, 2: noisy only)
+	if(argc > 1 && !strcmp(argv[1], "-voiced")) { only = 1; argv++; argc--; }
+	else if(argc > 1 && !strcmp(argv[1], "-noisy")) { only = 2; argv++; argc--; }
+	if(argc < 4) { fprintf(stderr, "usage: sc01vq [-voiced | -noisy] K MAP LOG [LOG...]\n"); return 1; }
 	int K = atoi(argv[1]);
 	std::map<setting, long> count;
 	for(int a = 3; a < argc; a++) {
@@ -96,6 +103,7 @@ int main(int argc, char **argv)
 			long n; char ph[16]; int v[8]; long L;
 			if(sscanf(line, "%ld %15s %d %d %d %d %d %d %d %d %ld", &n, ph, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &L) != 11) continue;
 			if(v[0] == 0 && v[1] == 0) continue;          // (silent)
+			if((only == 1 && v[1] != 0) || (only == 2 && v[1] == 0)) continue;
 			setting s; for(int i = 0; i < 7; i++) s[i] = (u8)v[i];
 			count[s]++;
 		}

@@ -86,8 +86,9 @@ static int run_timed(const char *romp, const char *evp, const char *outp)
 
 // -p SETTINGS: each line "va fa fc f1 f2 f2q f3": the chip held at that setting
 // until settled, then one pitch period (commit to commit) written to OUT as a
-// line: its length in samples, then the samples
-static int run_periods(const char *romp, const char *setp, const char *outp, double clock)
+// line: its length in samples, then the samples.  -k K: K consecutive periods,
+// a line each (the noise different in each: variants of a noisy setting)
+static int run_periods(const char *romp, const char *setp, const char *outp, double clock, int K)
 {
 	static sc01 chip;
 	if(!load_rom(romp, chip.rom)) { fprintf(stderr, "sc01sim: can't read the phoneme ROM %s\n", romp); return 1; }
@@ -105,12 +106,16 @@ static int run_periods(const char *romp, const char *setp, const char *outp, dou
 		chip.committed = false;
 		while(!chip.committed) chip.sample();                        // (to a period's start)
 		chip.committed = false;
-		std::vector<float> per;
-		do per.push_back(chip.sample()); while(!chip.committed);
-		per.pop_back();                                              // (the next period's first sample)
-		fprintf(out, "%zu", per.size());
-		for(float x : per) fprintf(out, " %.6f", x);
-		fprintf(out, "\n");
+		for(int k = 0; k < K; k++) {
+			std::vector<float> per;
+			do per.push_back(chip.sample()); while(!chip.committed);
+			chip.committed = false;
+			float next = per.back(); per.pop_back();                 // (the next period's first sample)
+			fprintf(out, "%zu", per.size());
+			for(float x : per) fprintf(out, " %.6f", x);
+			fprintf(out, "\n");
+			(void)next;
+		}
 		n++;
 	}
 	fclose(in); fclose(out);
@@ -120,7 +125,7 @@ static int run_periods(const char *romp, const char *setp, const char *outp, dou
 
 int main(int argc, char **argv)
 {
-	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *setp = nullptr;
+	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *setp = nullptr; int variants = 1;
 	int a = 1;
 	for(; a < argc && argv[a][0] == '-'; a++) {
 		if(!strcmp(argv[a], "-c")) clock = atof(argv[++a]);
@@ -129,9 +134,10 @@ int main(int argc, char **argv)
 		else if(!strcmp(argv[a], "-t")) timed = argv[++a];
 		else if(!strcmp(argv[a], "-m")) mapp = argv[++a];
 		else if(!strcmp(argv[a], "-p")) setp = argv[++a];
+		else if(!strcmp(argv[a], "-k")) variants = atoi(argv[++a]);
 	}
 	if(timed) return run_timed(argv[a], timed, argv[a + 1]);
-	if(setp) return run_periods(argv[a], setp, argv[a + 1], clock);
+	if(setp) return run_periods(argv[a], setp, argv[a + 1], clock, variants);
 	if(argc - a != 2) { fprintf(stderr, "usage: sc01sim [-c CLOCK] [-i INFL] [-l LOG] ROM.vhd OUT.raw < phonemes\n"); return 1; }
 	static sc01 chip;
 	if(!load_rom(argv[a], chip.rom)) { fprintf(stderr, "sc01sim: can't read the phoneme ROM %s\n", argv[a]); return 1; }
