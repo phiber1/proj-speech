@@ -210,8 +210,25 @@ run-release:
 # the Votrax SC-01: MAME's simulation, standalone (tools/sc01/sc01sim.cpp); its tables and
 # phoneme ROMs from the SC-01 FPGA repository, cloned in votrax-sc01a-vhdl/
 SC01REPO ?= votrax-sc01a-vhdl
-build/sc01sim: tools/sc01/sc01sim.cpp $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
-	g++ -O2 -Wall -std=c++17 -I$(SC01REPO)/mame-fp -o $@ $<
+build/sc01sim: tools/sc01/sc01sim.cpp tools/sc01/sc01core.h $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
+	g++ -O2 -Wall -std=c++17 -I$(SC01REPO)/mame-fp -Itools/sc01 -o $@ $<
+build/sc01vq: tools/sc01/sc01vq.cpp tools/sc01/sc01core.h $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
+	g++ -O2 -Wall -Wno-unused-function -std=c++17 -I$(SC01REPO)/mame-fp -Itools/sc01 -o $@ $<
+
+# the Type 'n Talk's ROM, assembled from Simon Rowe's disassembly (votrax-tnt/typetalk.asm,
+# downloaded, gitignored; its syntax converted for asl), and tntref: that ROM run on VMC10's
+# CPU core with the 6803's on-chip registers mapped out (a plain 6800 memory map)
+TNTDIR ?= votrax-tnt
+build/tnt/tnt.rom: $(TNTDIR)/typetalk.asm | build
+	mkdir -p build/tnt
+	sed -E 's/^([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*/\1\tequ\t/; s/^([ \t]+)db([ \t])/\1fcb\2/; s/^([ \t]+)dw([ \t])/\1fdb\2/; s/#>([A-Za-z_][A-Za-z0-9_]*)/#(\1>>8)/g; s/#<([A-Za-z_][A-Za-z0-9_]*)/#(\1\&255)/g' $< | sed '1i\                cpu     6800' > build/tnt/typetalk.s
+	cd build/tnt && asl -q -L -U -olist typetalk.lst typetalk.s && p2bin -q -r '$$6000-$$6FFF' typetalk.p tnt.rom
+build/tnt/m6800core.c: $(VMC10)/src/m6803.c | build
+	mkdir -p build/tnt
+	sed 's/    return a < 0x20 && !(a >= 0x04 && a <= 0x07) && a != 0x0F && a < 0x15;/    (void)a; return false;   \/* (tntref: a plain 6800 memory map, no on-chip registers) *\//' $< > $@
+	grep -q "tntref: a plain" $@
+build/tntref: tools/tntref/tntref.c build/tnt/m6800core.c build/tnt/tnt.rom
+	gcc -O2 -Wall -I$(VMC10)/src -o $@ tools/tntref/tntref.c build/tnt/m6800core.c
 
 build/ctsref/ref.tsv: build/cts256 tools/ctsref/make_ref.sh tools/ctsref/run1.sh tools/ctsref/sentences.py
 	tools/ctsref/make_ref.sh build/ctsref
