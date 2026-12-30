@@ -20,8 +20,8 @@ the pitch (Mark heard it on S and SH), K different ones don't.  Encoded as
 the AL2's periods were (placed where the control routine's bits do least
 harm, polished as a loop), at 20 kHz.  The level: the AL2's "limit" (the
 median voiced period at 0.2 rms, a soft knee above half scale).  Silent
-periods (no voice or noise, or the stop's closure fully on: the chip's
-output muted) play the idle chunk, as many as keep the line in step with
+periods (no voice or noise, or a stop's closure latched: the chip's output
+faded out) play the idle chunk, as many as keep the line in step with
 the chip's own timeline.
 
 Public domain (Unlicense)."""
@@ -172,7 +172,7 @@ def main():
             s = tuple(map(int, p[2:9]))
             L = int(p[10])
             lag += L / CHIP_FS * m.CLOCK
-            muted = int(p[9]) >= 28                    # (the closure fully on: the chip's output silent)
+            muted = int(p[11]) == 1                    # (a stop's closure latched: the chip's output faded out)
             if not (s[0] == 0 and s[1] == 0) and not muted and s not in index:
                 s = nearest(s, ents)                   # (a setting the codebook never saw: its nearest entry)
                 missing += 1

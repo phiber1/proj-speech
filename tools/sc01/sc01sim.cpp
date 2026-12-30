@@ -16,7 +16,10 @@
 //   OUT.raw    the samples, float32 little-endian, at CLOCK/18 (40 kHz at the
 //              default 720 kHz)
 //   -l LOG     one line per pitch period: sample, phoneme, va fa fc f1 f2 f2q f3,
-//              closure, period length (samples)
+//              the closure counter, the previous period's length (samples), the
+//              closure latch (1: a stop's closure: the output fades out and stays
+//              silent; the counter alone sits at its top after any silence, and
+//              resets the moment sound comes if the latch is off)
 //
 // The rest of this file is Public domain (Unlicense).
 #include <cstdint>
@@ -188,8 +191,9 @@ int main(int argc, char **argv)
 		fwrite(&s, 4, 1, out);
 		if(chip.committed) {
 			chip.committed = false;
-			if(log) fprintf(log, "%ld %s %d %d %d %d %d %d %d %d %ld\n", n, s_phone_table[cur], chip.m_filt_va, chip.m_filt_fa,
-			                chip.m_filt_fc, chip.m_filt_f1, chip.m_filt_f2, chip.m_filt_f2q, chip.m_filt_f3, chip.m_closure, n - last_commit);
+			if(log) fprintf(log, "%ld %s %d %d %d %d %d %d %d %d %ld %d\n", n, s_phone_table[cur], chip.m_filt_va, chip.m_filt_fa,
+			                chip.m_filt_fc, chip.m_filt_f1, chip.m_filt_f2, chip.m_filt_f2q, chip.m_filt_f3, chip.m_closure, n - last_commit,
+			                chip.m_cur_closure ? 1 : 0);
 			last_commit = n;
 		}
 		n++;
