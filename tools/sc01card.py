@@ -1,30 +1,37 @@
 #!/usr/bin/env python3
-"""sc01card.py: the Votrax SC-01's voice in our one-bit form (the first step:
-the codebook's periods encoded, and lines played as the MC-10 would play
-them, through the player's model).
+"""sc01card.py: the Votrax SC-01's voice in our one-bit form (the codebook's
+periods encoded, and lines played as the MC-10 would play them, through the
+player's model).
 
   python3 tools/sc01card.py SHAPE SETTINGS PERIODS MAP OUTDIR LOG [LOG...]
 
   SETTINGS  the codebook's entries, one setting a line (sc01sim -p's input)
-  PERIODS   sc01sim -p's output: each entry's period (40 kHz), line for line
+  PERIODS   sc01sim -p -k K's output: K consecutive periods of each entry (40 kHz),
+            K lines an entry, in SETTINGS' order
   MAP       sc01vq's map (its entries: SETTINGS' set)
   LOG       sc01sim -m MAP -l logs of lines to play (each period's setting,
             already its codebook entry): rendered to OUTDIR/<log name>.wav
 
-Each entry's period is played whole, once per pitch period, its length
-(in the player's 37-cycle chunks, with the control routine's 111 cycles)
-the nearest to the chip's own; encoded as the AL2's periods were (placed
-where the control routine's bits do least harm, polished as a loop), at
-20 kHz.  The level: the AL2's "limit" (the median voiced period at 0.2 rms,
-a soft knee above half scale).  Silent periods (no voice or noise, or the
-stop's closure fully on: the chip's output muted) play the idle chunk.
+Each entry's period is played whole, once per pitch period, its length (in
+the player's 37-cycle chunks, with the control routine's 111 cycles) the
+nearest to the chip's own.  A voiced entry is one period; a noisy entry
+(noise in it) all K, played in turn: one frozen period repeated buzzes at
+the pitch (Mark heard it on S and SH), K different ones don't.  Encoded as
+the AL2's periods were (placed where the control routine's bits do least
+harm, polished as a loop), at 20 kHz.  The level: the AL2's "limit" (the
+median voiced period at 0.2 rms, a soft knee above half scale).  Silent
+periods (no voice or noise, or the stop's closure fully on: the chip's
+output muted) play the idle chunk, as many as keep the line in step with
+the chip's own timeline.
 
 Public domain (Unlicense)."""
 import math
 import multiprocessing
 import os
 import pickle
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import al2                                          # noqa: E402  (its level and helpers)
@@ -38,32 +45,37 @@ banked.use()
 SHAPE = None
 CHIP_FS = 40000.0                                   # (sc01sim's rate: the chip's clock / 18)
 LEVEL = 0.2
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 
 def entries(settings_path, periods_path, map_path):
-    """[(setting, period samples at 40 kHz)]: the codebook, each period with
-    the setting it was made from (SETTINGS: sc01sim -p's input, line for line)"""
+    """[(setting, [periods at 40 kHz])]: the codebook, each entry's K periods
+    with the setting they were made from (SETTINGS line for line)"""
     keys = [tuple(map(int, ln.split())) for ln in open(settings_path) if ln.strip()]
     pers = [list(map(float, ln.split()[1:])) for ln in open(periods_path)]
-    assert len(keys) == len(pers)
+    assert len(pers) % len(keys) == 0
+    K = len(pers) // len(keys)
     assert set(keys) == {tuple(map(int, ln.split("->")[1].split()[:7])) for ln in open(map_path)}
-    return list(zip(keys, pers))
+    return [(k, pers[i * K:(i + 1) * K]) for i, k in enumerate(keys)]
 
 
-def selfcheck(ents, settings):
-    """each period really is its setting's: three of them made again by the
-    simulator from their settings, compared"""
-    import subprocess
-    import tempfile
-    sim = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "sc01sim")
-    rom = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "votrax-sc01a-vhdl", "rtl", "sc01_rom.vhd")
+def stored(s, pers):
+    """the periods an entry keeps: all its K if it's noisy, else one"""
+    return pers if s[1] > 0 else pers[:1]
+
+
+def selfcheck(ents):
+    """each period really is its setting's: three entries' first periods made
+    again by the simulator from their settings, compared"""
+    sim = os.path.join(ROOT, "build", "sc01sim")
+    rom = os.path.join(ROOT, "votrax-sc01a-vhdl", "rtl", "sc01_rom.vhd")
     pick = [0, len(ents) // 2, len(ents) - 1]
     with tempfile.TemporaryDirectory() as d:
         open(os.path.join(d, "s.txt"), "w").write("".join(" ".join(map(str, ents[i][0])) + "\n" for i in pick))
         subprocess.run([sim, "-p", os.path.join(d, "s.txt"), rom, os.path.join(d, "p.txt")], check=True, capture_output=True)
         again = [list(map(float, ln.split()[1:])) for ln in open(os.path.join(d, "p.txt"))]
     for i, p in zip(pick, again):
-        q = ents[i][1]
+        q = ents[i][1][0]
         if len(p) != len(q) or max(abs(a - b) for a, b in zip(p, q)) > 1e-4:
             raise SystemExit(f"sc01card: entry {i} ({ents[i][0]}): its period isn't its setting's (SETTINGS and PERIODS out of step?)")
 
@@ -95,22 +107,14 @@ def resample(h, n):
     return out
 
 
-def targets(ents):
-    """each entry: (bytes, a maker of its period at any length): emphasized, leveled"""
-    out = []
-    hs = [harmonics(p) for _, p in ents]
-    # (the level: from the voiced periods at the encoder's rate)
+def level(ents):
+    """the gain: the median voiced period at LEVEL rms, at the encoder's rate"""
     rms = []
-    for (s, p), h in zip(ents, hs):
+    for s, pers in ents:
         if s[0] > 0 and s[1] == 0:
-            y = al2.emph(resample(h, len(p) // 2))
+            y = al2.emph(resample(harmonics(pers[0]), len(pers[0]) // 2))
             rms.append(math.sqrt(sum(v * v for v in y) / len(y)))
-    g = LEVEL / sorted(rms)[len(rms) // 2]
-    for (s, p), h in zip(ents, hs):
-        cycles = len(p) / CHIP_FS * m.CLOCK
-        nb = round((cycles - mk.CTL) / sum(mk.ROUT))
-        out.append((nb, h, g))
-    return out
+    return LEVEL / sorted(rms)[len(rms) // 2]
 
 
 def maker(h, g):
@@ -121,10 +125,15 @@ def maker(h, g):
 
 
 def encode(item):
-    i, (nb, h, g) = item
-    mk.NBYTES = nb
-    bits = mk.steady_bits(SHAPE, maker(h, g), 1.0, key=f"E{i:03d}")[0]
-    return i, {"chunks": mk.chunks(bits), "nbytes": nb}
+    (i, v), p, g = item
+    cycles = len(p) / CHIP_FS * m.CLOCK
+    mk.NBYTES = round((cycles - mk.CTL) / sum(mk.ROUT))
+    bits = mk.steady_bits(SHAPE, maker(harmonics(p), g), 1.0, key=f"E{i:03d}v{v}")[0]
+    return (i, v), {"chunks": mk.chunks(bits)}
+
+
+def name(i, v):
+    return f"E{i:03d}v{v}"
 
 
 def main():
@@ -133,28 +142,30 @@ def main():
     logs = sys.argv[6:]
     os.makedirs(out, exist_ok=True)
     ents = entries(settings, periods, mapp)
-    selfcheck(ents, settings)
-    tg = targets(ents)
+    selfcheck(ents)
+    g = level(ents)
     cache = os.path.join(out, "sc01card.cache")
     data = pickle.load(open(cache, "rb")) if os.path.exists(cache) else {}
-    todo = [(i, t) for i, t in enumerate(tg) if i not in data]
+    todo = [((i, v), p, g) for i, (s, pers) in enumerate(ents) for v, p in enumerate(stored(s, pers)) if (i, v) not in data]
     if todo:
         with multiprocessing.get_context("fork").Pool(int(os.environ.get("SC01_JOBS", "8"))) as pool:
-            for i, d in pool.imap_unordered(encode, todo):
-                data[i] = d
+            for key, d in pool.imap_unordered(encode, todo):
+                data[key] = d
                 pickle.dump(data, open(cache, "wb"))
-                print(f"  E{i:03d}: {len(d['chunks'])} bytes ({len(data)}/{len(tg)})", file=sys.stderr)
+                print(f"  {name(*key)}: {len(d['chunks'])} bytes ({len(data)})", file=sys.stderr)
     if "--" not in data:
         mk.NBYTES = 228
         data["--"] = {"chunks": mk.chunks(mk.steady_bits(SHAPE, None)[0])}
         pickle.dump(data, open(cache, "wb"))
+    nper = sum(1 for k in data if k != "--")
     total = sum(len(d["chunks"]) + 1 for k, d in data.items() if k != "--")
-    print(f"codebook: {len(ents)} periods, {total} bytes ({total / 1024:.1f} KB)")
+    print(f"codebook: {len(ents)} entries, {nper} periods stored, {total} bytes ({total / 1024:.1f} KB)")
     index = {s: i for i, (s, _) in enumerate(ents)}
-    sounds = {f"E{i:03d}" if i != "--" else "--": d["chunks"] for i, d in data.items()}
+    nvar = {i: len(stored(s, pers)) for i, (s, pers) in enumerate(ents)}
+    sounds = {("--" if k == "--" else name(*k)): d["chunks"] for k, d in data.items()}
     idle = len(data["--"]["chunks"]) * sum(mk.ROUT) + mk.CTL
     for logp in logs:
-        play, missing = [], 0
+        play, missing, turn = [], 0, {}
         lag = 0.0                                      # (the chip's time minus ours, in cycles: silences make it up)
         for ln in open(logp):
             p = ln.split()
@@ -170,14 +181,16 @@ def main():
                     play.append(("--", 0))
                     lag -= idle
                 continue
-            k = index[s]
-            play.append((f"E{k:03d}", 0))
-            lag -= len(data[k]["chunks"]) * sum(mk.ROUT) + mk.CTL
-        name = os.path.splitext(os.path.basename(logp))[0]
-        tl = os.path.join(out, name + ".tl")
+            i = index[s]
+            v = turn.get(i, 0) % nvar[i]               # (a noisy entry's periods in turn)
+            turn[i] = turn.get(i, 0) + 1
+            play.append((name(i, v), 0))
+            lag -= len(data[(i, v)]["chunks"]) * sum(mk.ROUT) + mk.CTL
+        nm = os.path.splitext(os.path.basename(logp))[0]
+        tl = os.path.join(out, nm + ".tl")
         mk.timeline(sounds, play, tl)
-        al2.render(tl, os.path.join(out, name + ".wav"))
-        print(f"{name}: {len(play)} entries ({missing} periods not in the codebook's map: their nearest entry)")
+        al2.render(tl, os.path.join(out, nm + ".wav"))
+        print(f"{nm}: {len(play)} entries ({missing} periods not in the codebook's map: their nearest entry)")
 
 
 if __name__ == "__main__":
