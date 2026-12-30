@@ -51,7 +51,7 @@ m.CPS = m.CLOCK / m.FS
 banked.use()
 SHAPE = None
 CHIP_FS = 40000.0                                   # (sc01sim's rate: the chip's clock / 18)
-LEVEL = 0.2
+LEVEL = float(os.environ.get("SC01_LEVEL", "0.2"))
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 
@@ -124,6 +124,18 @@ def level(ents):
     return LEVEL / sorted(rms)[len(rms) // 2]
 
 
+CLEAN = float(os.environ.get("SC01_CLEAN_H", "0"))   # (dB off H's noise outside its resonance, before encoding)
+
+
+def cleaned(h, L, db):
+    """H's period with its noise outside the F2 resonance (1.2-2.7 kHz) turned
+    down: a stored period of noise, and the one-bit stream, each fill in around
+    the resonance (H's free-running noise is 29.5 dB down there, a stored period
+    26, one-bit 22): turned down first, it comes out near the chip's"""
+    f = CHIP_FS / L
+    return [c if 1200 <= k * f <= 2700 or k == 0 else c * 10 ** (-db / 20) for k, c in enumerate(h)]
+
+
 def maker(h, g):
     def make(n):
         y = al2.emph(resample(h, n))
@@ -131,11 +143,24 @@ def maker(h, g):
     return make
 
 
+BOOST = float(os.environ.get("SC01_BOOST_H", "0"))   # (dB on the quiet resonant noise: H's)
+
+
+def boosted(s):
+    """the quiet noise routed through F2's resonance (H's): its narrow
+    resonance sits close to the one-bit stream's fixed floor of error, which
+    fills in around it (a breath heard as a fricative)"""
+    return s[0] == 0 and 0 < s[1] <= 2 and s[2] >= 10
+
+
 def encode(item):
-    (i, v), p, g = item
+    (i, v), p, g, clean = item
     cycles = len(p) / CHIP_FS * m.CLOCK
     mk.NBYTES = round((cycles - mk.CTL) / sum(mk.ROUT))
-    bits = mk.steady_bits(SHAPE, maker(harmonics(p), g), 1.0, key=f"E{i:03d}v{v}")[0]
+    h = harmonics(p)
+    if clean:
+        h = cleaned(h, len(p), clean)
+    bits = mk.steady_bits(SHAPE, maker(h, g), 1.0, key=f"E{i:03d}v{v}")[0]
     return (i, v), {"chunks": mk.chunks(bits)}
 
 
@@ -167,8 +192,21 @@ def main():
     cache = os.path.join(out, "sc01card.cache")
     data = pickle.load(open(cache, "rb")) if os.path.exists(cache) else {}
     ons = onsets(ents)
-    todo = [((i, v), p, g) for i, (s, pers) in enumerate(ents) for v, p in enumerate(stored(s, pers)) if (i, v) not in data]
-    todo += [((i, "o"), p, g) for i, p in ons.items() if (i, "o") not in data]
+    gb = g * 10 ** (BOOST / 20)
+    todo = [((i, v), p, gb if boosted(s) else g, CLEAN if boosted(s) else 0)
+            for i, (s, pers) in enumerate(ents) for v, p in enumerate(stored(s, pers)) if (i, v) not in data]
+    todo += [((i, "o"), p, gb if boosted(ents[i][0]) else g, CLEAN if boosted(ents[i][0]) else 0) for i, p in ons.items() if (i, "o") not in data]
+    if os.environ.get("SC01_ONLY_USED"):            # (experiments: only the entries the logs play)
+        index0 = {s: i for i, (s, _) in enumerate(ents)}
+        used = set()
+        for logp in logs:
+            for ln in open(logp):
+                p = ln.split()
+                s = tuple(map(int, p[2:9]))
+                if s[0] == 0 and s[1] == 0:
+                    continue
+                used.add(index0[s] if s in index0 else index0[nearest(s, ents)])
+        todo = [t for t in todo if t[0][0] in used]
     if todo:
         with multiprocessing.get_context("fork").Pool(int(os.environ.get("SC01_JOBS", "8"))) as pool:
             for key, d in pool.imap_unordered(encode, todo):
@@ -204,6 +242,8 @@ def main():
                     lag -= idle
                 continue
             i = index[s]
+            if (i, 0) not in data:
+                raise SystemExit(f"sc01card: entry {i} not encoded (SC01_ONLY_USED with other logs?)")
             if i in ons and (not play or play[-1][0] == "--"):
                 v = "o"                                # (after a silence: its onset period, ringing up)
             else:
