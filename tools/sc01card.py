@@ -12,6 +12,13 @@ player's model).
   LOG       sc01sim -m MAP -l logs of lines to play (each period's setting,
             already its codebook entry): rendered to OUTDIR/<log name>.wav
 
+  SC01_ONSETS=FILE,PERIODS   entries (settings, a line each) that also keep an
+            onset period (sc01sim -o -p's output, line for line): the chip's
+            first period from rest, played when the entry follows a silence.  The
+            noise routed through F2's resonance (fc high: H, and F, P, K, SH's)
+            rings up from rest; a settled period starts at full strength: a
+            breath (H) became a fricative (Mark: "very short, almost fricative")
+
 Each entry's period is played whole, once per pitch period, its length (in
 the player's 37-cycle chunks, with the control routine's 111 cycles) the
 nearest to the chip's own.  A voiced entry is one period; a noisy entry
@@ -133,7 +140,20 @@ def encode(item):
 
 
 def name(i, v):
-    return f"E{i:03d}v{v}"
+    return f"E{i:03d}v{v}" if v != "o" else f"E{i:03d}on"
+
+
+def onsets(ents):
+    """{entry index: its onset period}, from SC01_ONSETS"""
+    spec = os.environ.get("SC01_ONSETS")
+    if not spec:
+        return {}
+    sp, pp = spec.split(",")
+    keys = [tuple(map(int, ln.split())) for ln in open(sp) if ln.strip()]
+    pers = [list(map(float, ln.split()[1:])) for ln in open(pp)]
+    assert len(keys) == len(pers)
+    index = {s: i for i, (s, _) in enumerate(ents)}
+    return {index[k]: p for k, p in zip(keys, pers)}
 
 
 def main():
@@ -146,7 +166,9 @@ def main():
     g = level(ents)
     cache = os.path.join(out, "sc01card.cache")
     data = pickle.load(open(cache, "rb")) if os.path.exists(cache) else {}
+    ons = onsets(ents)
     todo = [((i, v), p, g) for i, (s, pers) in enumerate(ents) for v, p in enumerate(stored(s, pers)) if (i, v) not in data]
+    todo += [((i, "o"), p, g) for i, p in ons.items() if (i, "o") not in data]
     if todo:
         with multiprocessing.get_context("fork").Pool(int(os.environ.get("SC01_JOBS", "8"))) as pool:
             for key, d in pool.imap_unordered(encode, todo):
@@ -157,8 +179,8 @@ def main():
         mk.NBYTES = 228
         data["--"] = {"chunks": mk.chunks(mk.steady_bits(SHAPE, None)[0])}
         pickle.dump(data, open(cache, "wb"))
-    nper = sum(1 for k in data if k != "--")
-    total = sum(len(d["chunks"]) + 1 for k, d in data.items() if k != "--")
+    nper = sum(1 for k in data if k != "--" and (k[1] != "o" or k[0] in ons))
+    total = sum(len(d["chunks"]) + 1 for k, d in data.items() if k != "--" and (k[1] != "o" or k[0] in ons))
     print(f"codebook: {len(ents)} entries, {nper} periods stored, {total} bytes ({total / 1024:.1f} KB)")
     index = {s: i for i, (s, _) in enumerate(ents)}
     nvar = {i: len(stored(s, pers)) for i, (s, pers) in enumerate(ents)}
@@ -182,8 +204,11 @@ def main():
                     lag -= idle
                 continue
             i = index[s]
-            v = turn.get(i, 0) % nvar[i]               # (a noisy entry's periods in turn)
-            turn[i] = turn.get(i, 0) + 1
+            if i in ons and (not play or play[-1][0] == "--"):
+                v = "o"                                # (after a silence: its onset period, ringing up)
+            else:
+                v = turn.get(i, 0) % nvar[i]           # (a noisy entry's periods in turn)
+                turn[i] = turn.get(i, 0) + 1
             play.append((name(i, v), 0))
             lag -= len(data[(i, v)]["chunks"]) * sum(mk.ROUT) + mk.CTL
         nm = os.path.splitext(os.path.basename(logp))[0]

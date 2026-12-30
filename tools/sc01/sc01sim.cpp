@@ -90,8 +90,10 @@ static int run_timed(const char *romp, const char *evp, const char *outp)
 // -p SETTINGS: each line "va fa fc f1 f2 f2q f3": the chip held at that setting
 // until settled, then one pitch period (commit to commit) written to OUT as a
 // line: its length in samples, then the samples.  -k K: K consecutive periods,
-// a line each (the noise different in each: variants of a noisy setting)
-static int run_periods(const char *romp, const char *setp, const char *outp, double clock, int K)
+// a line each (the noise different in each: variants of a noisy setting).
+// -o: from rest instead of settled (the chip silent, then the setting from its
+// next period on: its first period, the filters ringing up: an onset after silence)
+static int run_periods(const char *romp, const char *setp, const char *outp, double clock, int K, bool onset)
 {
 	static sc01 chip;
 	if(!load_rom(romp, chip.rom)) { fprintf(stderr, "sc01sim: can't read the phoneme ROM %s\n", romp); return 1; }
@@ -105,9 +107,23 @@ static int run_periods(const char *romp, const char *setp, const char *outp, dou
 		chip.remap = [&](u8 &va, u8 &fa, u8 &fc, u8 &f1, u8 &f2, u8 &f2q, u8 &f3) {
 			va = v[0]; fa = v[1]; fc = v[2]; f1 = v[3]; f2 = v[4]; f2q = v[5]; f3 = v[6];
 		};
-		for(int i = 0; i < 8000; i++) chip.sample();                // (settled)
-		chip.committed = false;
-		while(!chip.committed) chip.sample();                        // (to a period's start)
+		if(onset) {                                                  // (silent till a period's start, then the setting)
+			bool on = false;
+			chip.remap = [&](u8 &va, u8 &fa, u8 &fc, u8 &f1, u8 &f2, u8 &f2q, u8 &f3) {
+				if(!on) { va = 0; fa = 0; fc = 0; return; }
+				va = v[0]; fa = v[1]; fc = v[2]; f1 = v[3]; f2 = v[4]; f2q = v[5]; f3 = v[6];
+			};
+			for(int i = 0; i < 4000; i++) chip.sample();            // (at rest)
+			chip.committed = false;
+			while(!chip.committed) chip.sample();
+			on = true;                                               // (the setting from the next period)
+			chip.committed = false;
+			while(!chip.committed) chip.sample();
+		} else {
+			for(int i = 0; i < 8000; i++) chip.sample();            // (settled)
+			chip.committed = false;
+			while(!chip.committed) chip.sample();                    // (to a period's start)
+		}
 		chip.committed = false;
 		for(int k = 0; k < K; k++) {
 			std::vector<float> per;
@@ -128,7 +144,7 @@ static int run_periods(const char *romp, const char *setp, const char *outp, dou
 
 int main(int argc, char **argv)
 {
-	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *setp = nullptr; int variants = 1;
+	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *setp = nullptr; int variants = 1; bool onset = false;
 	int a = 1;
 	for(; a < argc && argv[a][0] == '-'; a++) {
 		if(!strcmp(argv[a], "-c")) clock = atof(argv[++a]);
@@ -138,9 +154,10 @@ int main(int argc, char **argv)
 		else if(!strcmp(argv[a], "-m")) mapp = argv[++a];
 		else if(!strcmp(argv[a], "-p")) setp = argv[++a];
 		else if(!strcmp(argv[a], "-k")) variants = atoi(argv[++a]);
+		else if(!strcmp(argv[a], "-o")) onset = true;
 	}
 	if(timed) return run_timed(argv[a], timed, argv[a + 1]);
-	if(setp) return run_periods(argv[a], setp, argv[a + 1], clock, variants);
+	if(setp) return run_periods(argv[a], setp, argv[a + 1], clock, variants, onset);
 	if(argc - a != 2) { fprintf(stderr, "usage: sc01sim [-c CLOCK] [-i INFL] [-l LOG] ROM.vhd OUT.raw < phonemes\n"); return 1; }
 	static sc01 chip;
 	if(!load_rom(argv[a], chip.rom)) { fprintf(stderr, "sc01sim: can't read the phoneme ROM %s\n", argv[a]); return 1; }
