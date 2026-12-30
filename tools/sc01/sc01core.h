@@ -76,7 +76,11 @@ struct sc01 {
 	u8 m_filt_fa, m_filt_fc, m_filt_va, m_filt_f1, m_filt_f2, m_filt_f2q, m_filt_f3;
 	u16 m_phonetick; u8 m_ticks, m_pitch, m_closure, m_update_counter;
 	bool m_cur_closure; u16 m_noise; bool m_cur_noise;
-	double m_voice_1[4], m_voice_2[4], m_voice_3[4], m_noise_1[3], m_noise_2[3], m_noise_3[2], m_noise_4[2];
+	double m_voice_1[4], m_voice_2[4], m_voice_3[4], m_noise_1[3], m_noise_2[3], m_noise_3[4], m_noise_4[4];
+	// (the F2 noise injection: 0 MAME's (a first-order shelf, no resonance); 1 through F2's own
+	// resonant filter, as noise injected into the F2 stage's loop would ring (H, whose noise is
+	// 1/15 and all routed there, is nearly silent in MAME's: a deliberate departure, a switch)
+	int injection = getenv("SC01_INJECTION") ? atoi(getenv("SC01_INJECTION")) : 0;
 	double m_vn_1[4], m_vn_2[4], m_vn_3[4], m_vn_4[4], m_vn_5[2], m_vn_6[2];
 	double m_f1_a[4], m_f1_b[4], m_f2v_a[4], m_f2v_b[4], m_f2n_a[2], m_f2n_b[2], m_f3_a[4], m_f3_b[4];
 	double m_f4_a[4], m_f4_b[4], m_fx_a[1], m_fx_b[2], m_fn_a[3], m_fn_b[3];
@@ -196,7 +200,13 @@ struct sc01 {
 		n = n * m_filt_fa / 15.0; shift_hist(n, m_noise_1);
 		n = apply_filter(m_noise_1, m_noise_2, m_fn_a, m_fn_b); shift_hist(n, m_noise_2);
 		double n2 = n * m_filt_fc / 15.0; shift_hist(n2, m_noise_3);
-		n2 = apply_filter(m_noise_3, m_noise_4, m_f2n_a, m_f2n_b); shift_hist(n2, m_noise_4);
+		if(injection == 1) n2 = apply_filter(m_noise_3, m_noise_4, m_f2v_a, m_f2v_b);
+		else {
+			const double (&x2)[2] = reinterpret_cast<const double (&)[2]>(m_noise_3);
+			const double (&y2)[2] = reinterpret_cast<const double (&)[2]>(m_noise_4);
+			n2 = apply_filter(x2, y2, m_f2n_a, m_f2n_b);
+		}
+		shift_hist(n2, m_noise_4);
 		double vn = v + n2; shift_hist(vn, m_vn_1);
 		vn = apply_filter(m_vn_1, m_vn_2, m_f3_a, m_f3_b); shift_hist(vn, m_vn_2);
 		vn += n * (15 ^ m_filt_fc) / 15.0; shift_hist(vn, m_vn_3);
