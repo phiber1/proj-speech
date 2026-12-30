@@ -251,9 +251,14 @@ def main():
                 turn[i] = turn.get(i, 0) + 1
             play.append((name(i, v), 0))
             lag -= len(data[(i, v)]["chunks"]) * sum(mk.ROUT) + mk.CTL
+        # (the breaths at the ends, as SPEAK plays them: the AL2's, from its card's cache: in from
+        # the speaker at rest, out to it, so the line doesn't click in and out)
+        al2c = pickle.load(open(os.path.join(ROOT, "build", "al2card", "al2card.cache"), "rb"))
+        sounds["BI"], sounds["BO"] = al2c["BI"]["chunks"], al2c["BO"]["chunks"]
+        play = [("BI", 0)] + play + [("BO", 0)]
         nm = os.path.splitext(os.path.basename(logp))[0]
         tl = os.path.join(out, nm + ".tl")
-        mk.timeline(sounds, play, tl)
+        mk.timeline(sounds, play, tl, final="BO")
         al2.render(tl, os.path.join(out, nm + ".wav"))
         print(f"{nm}: {len(play)} entries ({missing} periods not in the codebook's map: their nearest entry)")
 
