@@ -48,6 +48,7 @@ static int run_timed(const char *romp, const char *evp, const char *outp)
 	if(!load_rom(romp, chip.rom)) { fprintf(stderr, "sc01sim: can't read the phoneme ROM %s\n", romp); return 1; }
 	FILE *ev = fopen(evp, "r"), *out = fopen(outp, "w");
 	if(!ev || !out) { fprintf(stderr, "sc01sim: can't open %s or %s\n", evp, outp); return 1; }
+	chip.set_clock(720000);    // (the filters depend on the clocks' fixed ratio only)
 	chip.reset();
 	double clock = 720000, t_last = 0, cum = 0, cum_at_t = 0;     // (cum: samples since the start, fractional)
 	FILE *full = getenv("SC01_FULL") ? fopen(getenv("SC01_FULL"), "wb") : nullptr;   // (time ms, sample: float pairs)
@@ -111,6 +112,7 @@ int main(int argc, char **argv)
 		phones.push_back({p, in});
 	}
 	phones.push_back({0x3f, infl});
+	chip.set_clock(clock);
 	chip.reset();
 	// -m MAP (sc01vq's): each period's settings replaced by their codebook entry
 	static std::map<std::array<int, 7>, std::array<int, 7>> map;
