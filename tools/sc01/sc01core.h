@@ -77,10 +77,12 @@ struct sc01 {
 	u16 m_phonetick; u8 m_ticks, m_pitch, m_closure, m_update_counter;
 	bool m_cur_closure; u16 m_noise; bool m_cur_noise;
 	double m_voice_1[4], m_voice_2[4], m_voice_3[4], m_noise_1[3], m_noise_2[3], m_noise_3[4], m_noise_4[4];
-	// (the F2 noise injection: 0 MAME's (a first-order shelf, no resonance); 1 through F2's own
-	// resonant filter, as noise injected into the F2 stage's loop would ring (H, whose noise is
-	// 1/15 and all routed there, is nearly silent in MAME's: a deliberate departure, a switch)
-	int injection = getenv("SC01_INJECTION") ? atoi(getenv("SC01_INJECTION")) : 0;
+	// (the F2 noise injection: 1, our voice's, through F2's own resonant filter, as noise
+	// injected into the F2 stage's loop would ring; 0 MAME's, a first-order shelf with no
+	// resonance, which leaves H (its noise 1/15, all routed there) 53 dB below the vowels:
+	// silent.  Mark, comparing: the resonant one "the best one yet, overall".  SC01_INJECTION=0
+	// for MAME's)
+	int injection = getenv("SC01_INJECTION") ? atoi(getenv("SC01_INJECTION")) : 1;
 	double m_vn_1[4], m_vn_2[4], m_vn_3[4], m_vn_4[4], m_vn_5[2], m_vn_6[2];
 	double m_f1_a[4], m_f1_b[4], m_f2v_a[4], m_f2v_b[4], m_f2n_a[2], m_f2n_b[2], m_f3_a[4], m_f3_b[4];
 	double m_f4_a[4], m_f4_b[4], m_fx_a[1], m_fx_b[2], m_fn_a[3], m_fn_b[3];
