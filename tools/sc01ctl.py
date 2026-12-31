@@ -259,6 +259,263 @@ def events(phones, R, near, infl=0, tail=None):
     return out
 
 
+def events2(phones, R, near, infl=0, tail=None, stats=None):
+    """events(), with the 6803's economies: the phoneme ticks only where they
+    matter (vd: the noise's glide and the closure latch; cld: the voice's;
+    16: the next phoneme), from one to the next in (T - ticks) x D updates;
+    and each event source's own countdown (the update counter's and the
+    pitch's recomputed only when theirs fires, or the wrap moves)"""
+    phones = list(phones) + [0x3F]
+    tail = int(720000 / 18 * 0.3) if tail is None else tail
+    left_init = (tail + 1) // 2
+    cur, filt = [0] * 7, [0] * 7
+    out = []
+    uc = pitch = 0
+    ticks = 0
+    nxt = 0
+    stop = False
+    left = 0
+    plen = 0
+    closure, ar = True, True
+    p = None
+    cph = 0
+    W = 0
+
+    def nextT():
+        """the next tick that matters, after ticks; and the updates to it"""
+        ts = [t for t in (p["vd"], p["cld"], 16) if t > ticks]
+        T = min(ts)
+        return T, (T - ticks) * p["D"]
+
+    def load(ph):
+        nonlocal p, ticks, closure, cph, T
+        f1, va, f2, fc, f2q, f3, fa, cld, vd, clo, dur = R[ph]
+        p = dict(t=(va, fa, fc, f1, f2, f2q, f3), cld=cld, vd=vd, clo=bool(clo), D=(dur << 2) | 1, pause=ph in (0x03, 0x3E), ph=ph)
+        ticks = 0
+        if vd == 0:
+            closure = p["clo"]
+        T, cph = nextT()
+
+    def interp(j):
+        cur[j] = (cur[j] - (cur[j] >> 3) + (p["t"][j] << 1)) & 0xFF
+
+    def setw():
+        nonlocal W
+        W = ((0xE0 ^ (infl << 5) ^ (filt[3] << 1)) + 2) & 0xFF
+
+    def pitch_left():
+        return min(((t - pitch - 1) % 0x100) + 1 for t in (8, 10, 12, 14, W))
+
+    def commit():
+        filt[:] = [cur[0] >> 4, cur[1] >> 4, cur[2] >> 4, cur[3] >> 4, cur[4] >> 3, cur[5] >> 4, cur[6] >> 4]
+        if filt[0] or filt[1]:
+            filt[:] = near(tuple(filt))
+        setw()
+    T = 0
+    load(0x3F)
+    setw()
+    cuc = ((0 - uc - 1) % 0x30) + 1
+    cuc = min(((t - uc - 1) % 0x30) + 1 for t in (0, 16, 32, 40))
+    cpit = pitch_left()
+    nev = 0
+    while True:
+        if ar and not stop:
+            ph = phones[nxt]
+            nxt += 1
+            if nxt == len(phones):
+                stop, left = True, left_init
+            ar = False
+            load(ph)
+        if stop and left == 0:
+            break
+        # (ticks at 16: the chip asks at the next update, unless no phoneme is left to give)
+        cp = (1 if not stop else 1 << 20) if ticks == 16 else cph
+        s = min(cp, cuc, cpit, left if stop else 1 << 20)
+        nev += 1
+        q = s - 1
+        uc = (uc + q) % 0x30
+        pitch = (pitch + q) & 0xFF
+        plen += q
+        if stop:
+            left -= q
+        cph -= s
+        cuc -= s
+        cpit -= s
+        # (the event's update)
+        if ticks != 16:
+            if cph == 0:
+                ticks = T
+                if ticks == p["vd"]:
+                    closure = p["clo"]
+                if ticks != 16:
+                    T, cph = nextT()
+        else:
+            ar = True
+        uc = (uc + 1) % 0x30
+        if uc == 0x28 and (not p["pause"] or not (filt[1] or filt[0])):
+            for j in (3, 4, 5, 6):
+                interp(j)
+        if not (uc & 0xF):
+            if ticks >= p["vd"]:
+                interp(1)
+                interp(2)
+            if ticks >= p["cld"]:
+                interp(0)
+        if cuc == 0:
+            cuc = min(((t - uc - 1) % 0x30) + 1 for t in (0, 16, 32, 40))
+        pitch = (pitch + 1) & 0xFF
+        oldW = W
+        if pitch == W:
+            pitch = 0
+        refresh = cpit == 0
+        if (pitch & 0xF9) == 0x08:
+            commit()
+            if pitch == 0x08:
+                out.append((0, NAMES[p["ph"]], *filt, 2 * plen, 1 if closure else 0))
+                plen = 0
+            refresh = refresh or W != oldW
+        if refresh:
+            cpit = pitch_left()
+        plen += 1
+        if stop:
+            left -= 1
+    if stats is not None:
+        stats.append(nev)
+    # (the samples: the lengths summed, as events()'s)
+    t, res = 0, []
+    for r in out:
+        t += r[9]
+        res.append((t,) + r[1:])
+    return res
+
+
+def events3(phones, R, near, infl=0, tail=None, stats=None):
+    """events2(), the glides batched too: the update counter's ticks change
+    only the registers, read only at a commit, and what gates them (the
+    phoneme's pause, the filters, the ticks against vd and cld) changes only
+    at the other events; so from one of those to the next, each register
+    glides as many times as its ticks fall (fa fc va at 0, 16, 32 of 48;
+    the formants at 40), a register already at its target's fixed point
+    left alone.  The events left: the pitch's (four commits, the wrap) and
+    the phoneme ticks that matter.  src/sc01ctl.asm's way"""
+    phones = list(phones) + [0x3F]
+    tail = int(720000 / 18 * 0.3) if tail is None else tail
+    left_init = (tail + 1) // 2
+    cur, filt = [0] * 7, [0] * 7
+    out = []
+    uc = pitch = ticks = nxt = left = plen = cph = W = T = 0
+    stop, closure, ar = False, True, True
+    p = None
+
+    def nextT():
+        T = min(t for t in (p["vd"], p["cld"], 16) if t > ticks)
+        return T, (T - ticks) * p["D"]
+
+    def load(ph):
+        nonlocal p, ticks, closure, cph, T
+        f1, va, f2, fc, f2q, f3, fa, cld, vd, clo, dur = R[ph]
+        p = dict(t=(va, fa, fc, f1, f2, f2q, f3), cld=cld, vd=vd, clo=bool(clo), D=(dur << 2) | 1, pause=ph in (0x03, 0x3E), ph=ph)
+        ticks = 0
+        if vd == 0:
+            closure = p["clo"]
+        T, cph = nextT()
+
+    def glide(j, n):
+        t2 = p["t"][j] << 1
+        for _ in range(n):
+            if (cur[j] >> 3) == t2:             # (its fixed point: no more change)
+                break
+            cur[j] = (cur[j] - (cur[j] >> 3) + t2) & 0xFF
+
+    def glides(u0, q):
+        """the glides of the q updates after update counter u0 (its ticks at u0+1 .. u0+q)"""
+        n625 = (u0 + q) // 16 - u0 // 16
+        n208 = (u0 + q + 8) // 48 - (u0 + 8) // 48
+        if n208 and (not p["pause"] or not (filt[1] or filt[0])):
+            for j in (3, 4, 5, 6):
+                glide(j, n208)
+        if n625:
+            if ticks >= p["vd"]:
+                glide(1, n625)
+                glide(2, n625)
+            if ticks >= p["cld"]:
+                glide(0, n625)
+
+    def setw():
+        nonlocal W
+        W = ((0xE0 ^ (infl << 5) ^ (filt[3] << 1)) + 2) & 0xFF
+
+    def pitch_left():
+        return min(((t - pitch - 1) % 0x100) + 1 for t in (8, 10, 12, 14, W))
+
+    def commit():
+        filt[:] = [cur[0] >> 4, cur[1] >> 4, cur[2] >> 4, cur[3] >> 4, cur[4] >> 3, cur[5] >> 4, cur[6] >> 4]
+        if filt[0] or filt[1]:
+            filt[:] = near(tuple(filt))
+        setw()
+    load(0x3F)
+    setw()
+    cpit = pitch_left()
+    nev = 0
+    while True:
+        if ar and not stop:
+            ph = phones[nxt]
+            nxt += 1
+            if nxt == len(phones):
+                stop, left = True, left_init
+            ar = False
+            load(ph)
+        if stop and left == 0:
+            break
+        cp = (1 if not stop else 1 << 20) if ticks == 16 else cph
+        s = min(cp, cpit, left if stop else 1 << 20)
+        nev += 1
+        q = s - 1
+        glides(uc, q)                           # (the quiet updates' glides)
+        uc = (uc + q) % 0x30
+        pitch = (pitch + q) & 0xFF
+        plen += q
+        if stop:
+            left -= q
+        cph -= s
+        cpit -= s
+        # (the event's update)
+        if ticks != 16:
+            if cph == 0:
+                ticks = T
+                if ticks == p["vd"]:
+                    closure = p["clo"]
+                if ticks != 16:
+                    T, cph = nextT()
+        else:
+            ar = True
+        glides(uc, 1)                           # (this update's own, after its tick)
+        uc = (uc + 1) % 0x30
+        pitch = (pitch + 1) & 0xFF
+        oldW = W
+        if pitch == W:
+            pitch = 0
+        refresh = cpit == 0
+        if (pitch & 0xF9) == 0x08:
+            commit()
+            if pitch == 0x08:
+                out.append((0, NAMES[p["ph"]], *filt, 2 * plen, 1 if closure else 0))
+                plen = 0
+            refresh = refresh or W != oldW
+        if refresh:
+            cpit = pitch_left()
+        plen += 1
+        if stop:
+            left -= 1
+    if stats is not None:
+        stats.append(nev)
+    t, res = 0, []
+    for r in out:
+        t += r[9]
+        res.append((t,) + r[1:])
+    return res
+
+
 def sim_log(ph_names):
     """sc01sim -n -T's log for the phonemes (its columns as run()'s: the closure counter dropped)"""
     sim = os.path.join(ROOT, "build", "sc01sim")
@@ -288,6 +545,13 @@ def main():
             got = run([NAMES.index(x) for x in names], R, near)
             want = sim_log(names)
             ev = events([NAMES.index(x) for x in names], R, near)
+            ev2 = events3([NAMES.index(x) for x in names], R, near)
+            if ev2 != ev:
+                k = next((i for i in range(min(len(ev), len(ev2))) if ev[i] != ev2[i]), min(len(ev), len(ev2)))
+                print(f"{text[:40]!r}: events3() differs from events() at period {k}: {ev2[k] if k < len(ev2) else None} vs {ev[k] if k < len(ev) else None}")
+                bad += 1
+                total += 1
+                continue
             if ev != got:
                 k = next((i for i in range(min(len(ev), len(got))) if ev[i] != got[i]), min(len(ev), len(got)))
                 print(f"{text[:40]!r}: events() differs from run() at period {k}: {ev[k] if k < len(ev) else None} vs {got[k] if k < len(got) else None}")

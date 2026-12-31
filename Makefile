@@ -268,6 +268,20 @@ build/tnt/tnttest.raw: src/tnttest.asm build/tnt/tnt.inc
 tnt-asm: build/tnt/tnttest.raw build/tntref build/ctsref/ref.tsv
 	$(NICE) python3 tools/tntasm.py build/ctsref/ref.tsv build/ctsref/sref.tsv
 	$(NICE) python3 tools/tntasm.py --bench data/sc01/lines12.txt
+# the SC-01's control logic on the 6803 (src/sc01ctl.asm, its tables by tools/sc01mc.py) against
+# tools/sc01ctl.py in VMC10: make sc01-asm
+build/sc01mc/sc01test.raw: src/sc01ctl.asm src/sc01test.asm tools/sc01mc.py tools/sc01ctl.py data/sc01/entries.txt data/sc01/tables.txt
+	mkdir -p build/sc01mc
+	python3 tools/sc01mc.py flat - build/sc01mc/sc01data.inc
+	cp src/sc01ctl.asm src/sc01test.asm build/sc01mc/
+	cd build/sc01mc && asl -q -L -U -olist sc01test.lst sc01test.asm && p2bin -q -r '$$0400-$$1FFF' sc01test.p sc01test.raw
+build/sc01mc/phon300.txt: build/tntref build/ctsref/sref.tsv
+	mkdir -p build/sc01mc
+	cut -f1 build/ctsref/sref.tsv | head -300 | build/tntref build/tnt/tnt.rom > $@
+sc01-asm: build/sc01mc/sc01test.raw build/sc01mc/phon300.txt build/sc01sim
+	$(NICE) python3 tools/sc01ctl.py --check build/sc01mc/phon300.txt
+	$(NICE) python3 tools/sc01asm.py build/sc01mc/phon300.txt
+	$(NICE) python3 tools/sc01asm.py --bench build/sc01mc/phon300.txt 3
 build/tntref: tools/tntref/tntref.c build/tnt/m6800core.c build/tnt/tnt.rom
 	gcc -O2 -Wall -I$(VMC10)/src -o $@ tools/tntref/tntref.c build/tnt/m6800core.c
 
@@ -289,5 +303,5 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: tnt-asm
+.PHONY: tnt-asm sc01-asm
 .PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm docs shots release run-release
