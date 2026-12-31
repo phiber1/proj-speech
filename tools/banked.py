@@ -39,6 +39,25 @@ CTL_BITS = [(11, 0), (7, 1), (7, 1), (7, 0), (8, 0), (11, 1), (6, 1), (12, 0), (
             (12, 1), (6, 0)]
 CTL = sum(c for c, _ in CTL_BITS)       # (111: three idle chunks)
 
+# SPEECH_CTL=grid: the control routine on the idle pattern's own rhythm.  The
+# routine above writes its 14 bits at irregular gaps, and against the idle
+# pattern (or a voice) that leaves a burst of high frequencies at every entry:
+# a tick, 105 a second through pauses and once a pitch period in speech, heard
+# as a buzz (no choice of its bits or of the idle bits before it does better:
+# all searched).  This one spans four chunks (148 cycles) and writes the idle
+# pattern exactly where the idle pattern would: each chunk four back-to-back
+# writes, a 10-cycle gap, two writes, a 3-cycle gap; its work fills the gaps
+# exactly.  No end-of-list test (every store sets Z, so a test can't survive
+# the writes between): a list ends on an entry pointing at a byte of the end
+# routine's page (ENDBYTE, in the program).
+GRID = os.environ.get("SPEECH_CTL") == "grid"
+if GRID:
+    _IDLE = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
+    _offs = [4, 8, 12, 16, 30, 34]
+    _w = [37 * k + o - 34 for k in range(1, 5) for o in _offs]
+    CTL_BITS = [(t - (_w[i - 1] if i else 0), _IDLE[i % 6]) for i, t in enumerate(_w)]
+    CTL = sum(c for c, _ in CTL_BITS)   # (148: four idle chunks)
+
 
 def use():
     """mktest's encoders and timeline: this control routine's bits"""
@@ -77,7 +96,7 @@ def program(play, where, asm, code=0x0400, final=None):
     play list; the voice is in the banks (where: name -> (bank, address))"""
     M = mk.MODE
     st = ["staa" if b else "stab" for _, b in CTL_BITS]
-    assert CTL_BITS[5][1] == 1 and CTL_BITS[12][1] == 1
+    assert GRID or (CTL_BITS[5][1] == 1 and CTL_BITS[12][1] == 1)
     b0, a0 = where[play[0][0]]
     L = ["; made by tools/banked.py (don't edit): the banked player", "                cpu     6801",
          "seqp            equ     $90", "sptmp           equ     $92", "",
@@ -150,6 +169,32 @@ def program(play, where, asm, code=0x0400, final=None):
     open(asm, "w").write("\n".join(L) + "\n")
 
 
+def grid_ctl(M):
+    """the control routine on the idle rhythm (see GRID): four chunks of
+    W W W W [10] W W [3], W a write of the idle pattern's bit"""
+    st = ["staa" if b else "stab" for _, b in CTL_BITS]
+    w = [f"                {x}    $BFFF" for x in st]
+    gap10 = [["                ldx     seqp",            # (4: the next entry)
+              "                inx",                     # (3)
+              "                inx"],                    # (3)
+             ["                ldab    0,x",             # (4: its bank)
+              "                fcb     $F7,$00,$06",     # (4: stab $0006, extended: the gap's length)
+              f"                ldab    #${M:02X}"],      # (2: B the mode again, for the 0 writes)
+             ["                fcb     $FF,$00,$90",     # (5: stx seqp, extended)
+              "                ldx     1,x"],            # (5: its address)
+             ["                pulb",                    # (4: its first data byte)
+              "                stab    jc+1",            # (4)
+              f"                ldab    #${M:02X}"]]      # (2)
+    gap3 = ["                inx",                       # (3)
+            "                brn     *",                 # (3)
+            "                txs",                       # (3: S = X - 1, as PULB wants)
+            "jc:             jmp     $0000"]             # (3: into the sound)
+    L = ["ctl:"]
+    for k in range(4):
+        L += w[6 * k:6 * k + 4] + gap10[k] + w[6 * k + 4:6 * k + 6] + [gap3[k]]
+    return L
+
+
 def routines():
     """the player's 64 routines ($6000-$9FFF), its control routine ($A000)
     and its end ($A100): the labels savesp, savedp, savebnk (BASIC's state)
@@ -166,37 +211,39 @@ def routines():
         L += [f"                {s}    $BFFF" for s in s6[4:]]
         L += [f"j{v}:".ljust(16) + "jmp     $0000"]
     L += [f"                org     ${mk.ESC:02X}00",
+          *(grid_ctl(M) if GRID else [
           "ctl:            ldx     seqp",
-          f"                {st[0]}    $BFFF",
-          "                inx",
-          f"                {st[1]}    $BFFF",
-          "                inx",
-          f"                {st[2]}    $BFFF",
-          "                inx",
-          f"                {st[3]}    $BFFF",
-          "                stx     seqp",
-          f"                {st[4]}    $BFFF",
-          "                ldab    0,x",      # (the entry's bank)
-          "                stab    $06",
-          f"                {st[5]}    $BFFF",
-          f"                ldab    #${M:02X}",
-          f"                {st[6]}    $BFFF",
-          "                ldx     1,x",      # (its address: 0 ends the list)
-          "                beq     done",
-          f"                {st[7]}    $BFFF",
-          "                txs",              # (S = X - 1, as PULB wants)
-          f"                {st[8]}    $BFFF",
-          f"                {st[9]}    $BFFF",
-          "                nop",
-          f"                {st[10]}    $BFFF",
-          "                brn     *",
-          f"                {st[11]}    $BFFF",
-          "                pulb",
-          "                stab    jc+1",
-          f"                {st[12]}    $BFFF",
-          f"                ldab    #${M:02X}",
-          f"                {st[13]}    $BFFF",
-          "jc:             jmp     $0000",
+              f"                {st[0]}    $BFFF",
+              "                inx",
+              f"                {st[1]}    $BFFF",
+              "                inx",
+              f"                {st[2]}    $BFFF",
+              "                inx",
+              f"                {st[3]}    $BFFF",
+              "                stx     seqp",
+              f"                {st[4]}    $BFFF",
+              "                ldab    0,x",      # (the entry's bank)
+              "                stab    $06",
+              f"                {st[5]}    $BFFF",
+              f"                ldab    #${M:02X}",
+              f"                {st[6]}    $BFFF",
+              "                ldx     1,x",      # (its address: 0 ends the list)
+              "                beq     done",
+              f"                {st[7]}    $BFFF",
+              "                txs",              # (S = X - 1, as PULB wants)
+              f"                {st[8]}    $BFFF",
+              f"                {st[9]}    $BFFF",
+              "                nop",
+              f"                {st[10]}    $BFFF",
+              "                brn     *",
+              f"                {st[11]}    $BFFF",
+              "                pulb",
+              "                stab    jc+1",
+              f"                {st[12]}    $BFFF",
+              f"                ldab    #${M:02X}",
+              f"                {st[13]}    $BFFF",
+              "jc:             jmp     $0000",
+          ]),
           "done:           stab    $BFFF",    # (the speaker off: at rest)
           "rest:           lds     savesp",   # (back to BASIC as it was: its bank too)
           "                ldaa    savebnk",
