@@ -437,7 +437,7 @@ OLD_VOICES = [("1.0/1.1", [(0x147A, 0xDFEF), (0x6240, 0xBA60), (0x27DB, 0x3BC3),
                            (0x00D7, 0xF0DA), (0xDCC9, 0xF364), (0xE88C, 0x112F), (0xA368, 0x7B5D)])]
 
 
-def verify_asm(path, sums):
+def verify_asm(path, sums, first=7, olds=None):
     """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF: at 32753
     0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not.
     CHECK ($8080, EXEC 32896): the VOICE file loaded at $5000-$6FFF for bank
@@ -447,7 +447,8 @@ def verify_asm(path, sums):
     flash against an earlier voice's (OLD_VOICES): at 32759 1 if it is one,
     0 if not"""
     table = "\n".join(f"                fdb     ${a:04X},${b:04X}" for a, b in sums)
-    oldt = "\n".join(f"                fdb     ${a:04X},${b:04X}" for _, v in OLD_VOICES for a, b in v)
+    olds = OLD_VOICES if olds is None else olds         # (first: the voice's first bank; olds: earlier voices')
+    oldt = "\n".join(f"                fdb     ${a:04X},${b:04X}" for _, v in olds for a, b in v) or "                fdb     0"
     open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF, and empty or not
                 cpu     6801
                 org     $8000
@@ -500,8 +501,8 @@ check:          ldd     #0              ; (Fletcher-16 of $5000-$6FFF)
                 inx
                 cpx     #$7000
                 bne     -
-                ldab    $7FF0           ; (its bank's expected sums: (bank - 7) x 4)
-                subb    #7
+                ldab    $7FF0           ; (its bank's expected sums: (bank - first) x 4)
+                subb    #''' + str(first) + '''
                 aslb
                 aslb
                 ldx     #sums
@@ -545,12 +546,12 @@ old:            tpa                     ; (Fletcher-16 of the bank, through the 
                 tap
                 clr     $7FF7           ; (0: no earlier voice's)
                 ldx     #olds
-                ldab    $7FF0           ; (each voice's table: its bank's sums at (bank - 7) x 4)
-                subb    #7
+                ldab    $7FF0           ; (each voice's table: its bank's sums at (bank - first) x 4)
+                subb    #''' + str(first) + '''
                 aslb
                 aslb
                 abx
-                ldab    #''' + str(len(OLD_VOICES)) + '''
+                ldab    #''' + str(len(olds)) + ("\n                beq     olde            ; (no earlier voice to know)" if not olds else "") + '''
 -               pshb
                 ldd     $7FF8
                 subd    0,x
@@ -565,7 +566,7 @@ old:            tpa                     ; (Fletcher-16 of the bank, through the 
                 pulb
                 decb
                 bne     -
-                rts
+olde:           rts
 olds:
 ''' + oldt + "\n")
 
