@@ -224,6 +224,27 @@ def main():
     nvar = {i: len(stored(s, pers)) for i, (s, pers) in enumerate(ents)}
     sounds = {("--" if k == "--" else name(*k)): d["chunks"] for k, d in data.items()}
     idle = len(data["--"]["chunks"]) * sum(mk.ROUT) + mk.CTL
+    # SC01_LONG_IDLE=N: a pause played as few long idle entries (N bytes of the idle chunk; the
+    # last started part way in) instead of a chain of short ones: each entry ends in the control
+    # routine, whose fixed writes leave a tick; a chain of 9.5 ms entries ticked 105 times a second
+    # in every pause (heard as a buzz)
+    long_n = int(os.environ.get("SC01_LONG_IDLE", "0"))
+    if long_n:
+        sounds["--L"] = [mk.IDLE] * long_n
+    rb = sum(mk.ROUT)
+
+    def pause(play, cycles):
+        """a pause of `cycles`: long idle entries; returns the cycles played"""
+        done = 0.0
+        full = long_n * rb + mk.CTL
+        while cycles - done >= full:
+            play.append(("--L", 0))
+            done += full
+        k = round((cycles - done - mk.CTL) / rb)       # (the rest: one entry started part way in)
+        if k >= 1:
+            play.append(("--L", long_n - k))
+            done += k * rb + mk.CTL
+        return done
     for logp in logs:
         play, missing, turn = [], 0, {}
         lag = 0.0                                      # (the chip's time minus ours, in cycles: silences make it up)
@@ -237,20 +258,28 @@ def main():
                 s = nearest(s, ents)                   # (a setting the codebook never saw: its nearest entry)
                 missing += 1
             if s[0] == 0 and s[1] == 0 or muted:
+                if long_n:
+                    continue                           # (the pause is played when sound resumes)
                 while lag >= idle / 2:                 # (silence: idle entries, as many as keep us in step)
                     play.append(("--", 0))
                     lag -= idle
                 continue
+            if long_n:                                 # (the pause before this period, all at once)
+                here = L / CHIP_FS * m.CLOCK
+                if lag - here > mk.CTL + rb:
+                    lag -= pause(play, lag - here)
             i = index[s]
             if (i, 0) not in data:
                 raise SystemExit(f"sc01card: entry {i} not encoded (SC01_ONLY_USED with other logs?)")
-            if i in ons and (not play or play[-1][0] == "--"):
+            if i in ons and (not play or play[-1][0] in ("--", "--L")):
                 v = "o"                                # (after a silence: its onset period, ringing up)
             else:
                 v = turn.get(i, 0) % nvar[i]           # (a noisy entry's periods in turn)
                 turn[i] = turn.get(i, 0) + 1
             play.append((name(i, v), 0))
             lag -= len(data[(i, v)]["chunks"]) * sum(mk.ROUT) + mk.CTL
+        if long_n and lag > mk.CTL + rb:
+            lag -= pause(play, lag)
         # (the breaths at the ends, as SPEAK plays them: the AL2's, from its card's cache: in from
         # the speaker at rest, out to it, so the line doesn't click in and out)
         al2c = pickle.load(open(os.path.join(ROOT, "build", "al2card", "al2card.cache"), "rb"))
