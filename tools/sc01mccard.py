@@ -218,7 +218,8 @@ def main():
          f"v_gi            fcb     {ram_where['GI'][0]},${ram_where['GI'][1] >> 8:02X},${ram_where['GI'][1] & 255:02X}",
          f"v_go            fcb     {ram_where['GO'][0]},${ram_where['GO'][1] >> 8:02X},${ram_where['GO'][1] & 255:02X}",
          f"V_LONGADDR      equ     ${ram_where['--L'][1]:04X}",
-         "v_esig          fcb     " + ",".join(f"${c:02X}" for c in END_SIG)]
+         "v_esig          fcb     " + ",".join(f"${c:02X}" for c in END_SIG),
+         f"V_RECS          equ     ${0x6020 + len(cols) * 0x100:04X}          ; (the periods' records: the page tails past the tables')"]
     open(os.path.join(out, "vconst.inc"), "w").write("\n".join(L) + "\n")
     pickle.dump({"sounds": sounds, "nvar": nvar, "ons": ons, "where": where, "ram": ram, "ram_where": ram_where},
                 open(os.path.join(out, "voice.pickle"), "wb"))

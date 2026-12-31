@@ -11,8 +11,8 @@
 ; Talk's own), the control logic's at $0100-$019F; the line at $5008, its
 ; phonemes at $5100; the long idle and the glides at $5300; the player's
 ; routines at $6000-$A1FF, the tables in their pages' free tails; the
-; periods' records, then the play list over them, from $A200 up to 256
-; bytes below BASIC's stack.  The line is prepared whole before it is
+; periods' records in the page tails past the tables (2 bytes each, about
+; 11 seconds); the play list from $A200 up to 256 bytes below BASIC's stack.  The line is prepared whole before it is
 ; spoken (about 0.7 of its length).
 ;
 ; Public domain (Unlicense).
@@ -127,13 +127,13 @@ s_ask:          ldx     #m_prompt
                 ldx     tnt_phoQEnd     ; (the phonemes' end)
                 ldaa    #$FF
                 staa    0,x
-                ldx     #s_plist+6      ; (each period's record)
+                ldx     #V_RECS         ; (each period's record: in the page tails past the tables')
                 stx     s_rp
                 ldx     #s_rec
                 stx     v_cb
                 ldx     #s_phon
                 jsr     v_run
-                ldx     #s_plist+6      ; (the play list from them)
+                ldx     #V_RECS         ; (the play list from them)
                 stx     b_rp
                 ldx     s_rp
                 stx     b_rend
@@ -144,21 +144,28 @@ s_ask:          ldx     #m_prompt
                 jsr     speak
                 jmp     s_ask
 
-; s_rec: a period (A: its entry or $FF, B: the closure latch, v_len: samples): its record
+; s_rec: a period (A: its entry or $FF, B: the closure latch, v_len: samples): its record, 2 bytes
+; (the entry, the length / 2 - 1: a period is 1-256 updates, 2 samples each), in the page tails
+; ($xx20-$xxFF, 112 records a tail) up to the player's routines at $A000; past that, dropped
 s_rec:          tstb
                 beq     +
                 ldaa    #$FF            ; (a stop's closure: silent)
 +               ldx     s_rp
-                cpx     s_pend          ; (no room: the rest of the line dropped)
-                bhs     +
+                cpx     #$A000
+                bhs     s_recx
                 staa    0,x
                 ldd     v_len
-                std     1,x
-                inx
+                lsrd
+                subd    #1
+                stab    1,x
                 inx
                 inx
                 stx     s_rp
-+               rts
+                tst     s_rp+1          ; (a page's end: the next tail)
+                bne     s_recx
+                ldab    #$20
+                stab    s_rp+1
+s_recx:         rts
 
 puts:           ldaa    0,x
                 beq     +
@@ -166,16 +173,6 @@ puts:           ldaa    0,x
                 inx
                 bra     puts
 +               rts
-
-m_title:        fcb     "  MC-10 TEXT TO SPEECH",13
-                fcb     "  THE VOTRAX SC-01'S VOICE,",13
-                fcb     "  THE TYPE 'N TALK'S RULES",13,13
-                fcb     "TYPE A LINE, THEN ENTER.",13
-                fcb     "BREAK: BACK TO BASIC.",13,0
-m_prompt:       fcb     13,"> ",0
-m_novoice:      fcb     "THE VOTRAX VOICE ISN'T IN THE",13
-                fcb     "FLASH. INSTALL IT FIRST:",13
-                fcb     "RUN ",34,"INSTALL",34,13,0
 
 s_in            equ     $01A0           ; (SPEAK's variables: free RAM past the control logic's)
 s_src           equ     $01A2
@@ -194,3 +191,19 @@ s_bank          equ     $01AA
                 error   "vsay: the code is past $1FFF"
                 endif
 #include "vramsounds.inc"
+                if      * > $5F00
+                error   "vsay: the RAM sounds reach the messages"
+                endif
+                org     $5F00           ; (the messages: past the RAM sounds, in SPEAK.BIN's $5300-$5FFF)
+m_title:        fcb     "  MC-10 TEXT TO SPEECH",13
+                fcb     "  THE VOTRAX SC-01'S VOICE,",13
+                fcb     "  THE TYPE 'N TALK'S RULES",13,13
+                fcb     "TYPE A LINE, THEN ENTER.",13
+                fcb     "BREAK: BACK TO BASIC.",13,0
+m_prompt:       fcb     13,"> ",0
+m_novoice:      fcb     "THE VOTRAX VOICE ISN'T IN THE",13
+                fcb     "FLASH. INSTALL IT FIRST:",13
+                fcb     "RUN ",34,"INSTALL",34,13,0
+                if      * > $6000
+                error   "vsay: the messages reach the player"
+                endif

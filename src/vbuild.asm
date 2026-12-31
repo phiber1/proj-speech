@@ -1,10 +1,11 @@
 ; vbuild.asm: the play list from a line's periods (SPEAK's Votrax build):
 ; tools/sc01mccard.py's plays(), integer for integer.  The periods' records
-; (3 bytes: the entry or $FF silent, the length in samples hi, lo) from
-; b_rp up to b_rend; the play list written from b_wp (it may start below
-; the records: each record makes at most one entry, a pause's few entries
-; come after many silent records).  Needs vconst.inc and the builder's
-; columns (vdata.inc).
+; (2 bytes: the entry or $FF silent, the length / 2 - 1; in the page tails,
+; $xx20-$xxFF) from b_rp up to b_rend; the play list written from b_wp up
+; to s_pend, every entry checked for room (the glide out's kept): full, the
+; rest of the line is dropped.  (A record can make two entries, a pause and
+; its sound: the list can't be written over the records.)  Needs vconst.inc
+; and the builder's columns (vdata.inc).
 ;
 ; Public domain (Unlicense).
 
@@ -22,6 +23,7 @@ b_last          equ     $01CB
 b_slot          equ     $01CC
 b_q             equ     $01CE
 b_cnt           equ     $01D0
+b_full          equ     $01D1
 
 B_FULL16        equ     (V_LONG*V_RB+V_CTL)*16          ; (a whole long idle entry, 1/16 cycles)
 B_MIN16         equ     (V_CTL+V_RB)*16
@@ -30,6 +32,7 @@ b_build:        ldd     #0              ; (the glide in, first)
                 std     b_lag
                 std     b_lag+2
                 clr     b_last
+                clr     b_full
                 ldx     #v_gi
                 jsr     b_put
                 ldx     #0
@@ -44,13 +47,25 @@ b_rec:          ldx     b_rp
                 cpx     b_rend
                 bne     +
                 jmp     b_end
++               tst     b_full          ; (the list full: no more)
+                beq     +
+                jmp     b_go
 +               ldaa    0,x             ; (a record: lag += L x 358)
                 staa    b_code
-                ldd     1,x
-                inx
+                ldab    1,x             ; (L = (the byte + 1) x 2)
+                clra
+                addd    #1
+                asld
                 inx
                 inx
                 stx     b_rp
+                tst     b_rp+1          ; (a page's end: the next tail)
+                bne     +
+                pshb
+                ldab    #$20
+                stab    b_rp+1
+                pulb
++
                 jsr     b_len16         ; (b_here = D x 358)
                 ldx     #b_here
                 jsr     b_lagadd
@@ -150,7 +165,13 @@ b_hb:           ldx     #v_sbbank
                 abx
                 ldab    0,x
 b_wr:           pshb                    ; (B: chunks - 256)
-                ldx     b_wp            ; (the entry: bank, address)
+                psha                    ; (A: the bank; b_room uses D)
+                jsr     b_room
+                pula                    ; (the carry kept)
+                bcc     +
+                pulb
+                jmp     b_rec           ; (full: the record's sound dropped, the loop ends)
++               ldx     b_wp            ; (the entry: bank, address)
                 staa    0,x
                 ldd     b_t
                 std     1,x
@@ -171,7 +192,9 @@ b_wr:           pshb                    ; (B: chunks - 256)
                 ldx     #b_t
                 jsr     b_lagsub
                 jmp     b_rec
-b_end:          ldd     b_lag           ; (the pause after the last sound)
+b_end:          tst     b_full          ; (the pause after the last sound: unless the list is full)
+                bne     b_go
+                ldd     b_lag
                 bmi     b_go
                 std     b_c
                 ldd     b_lag+2
@@ -182,8 +205,20 @@ b_end:          ldd     b_lag           ; (the pause after the last sound)
                 subd    #B_MIN16
                 bls     b_go
 +               jsr     b_pause
-b_go:           ldx     #v_go           ; (the glide out: it ends the list)
+b_go:           ldx     #v_go           ; (the glide out: it ends the list; its room always kept)
                 jmp     b_put
+
+; b_room: carry set if the list has no room for one more entry and the glide out (then b_full)
+b_room:         ldd     b_wp
+                addd    #6
+                subd    s_pend
+                bls     +
+                ldaa    #1
+                staa    b_full
+                sec
+                rts
++               clc
+                rts
 
 ; b_put: X = an entry's 3 bytes, to the list
 b_put:          ldaa    0,x
@@ -219,6 +254,10 @@ b_pfull:        ldd     b_c+2           ; (b_t = c - done)
                 sbcb    #(B_FULL16>>16)&$FF
                 sbca    #0
                 bcs     b_prest
+                jsr     b_room
+                bcc     +
+                jmp     b_pret          ; (full: the pause ends here)
++
                 clr     b_last          ; (an idle entry: the last now)
                 ldx     b_wp            ; (a whole long idle entry)
                 ldaa    #6
@@ -248,7 +287,10 @@ b_prest:        ldd     b_t+2           ; (k = (c - done - CTL x 16 + RB x 8) / 
                 jsr     b_div592        ; (b_q = b_t / 592)
                 ldd     b_q
                 beq     b_pret
-                clr     b_last
+                jsr     b_room
+                bcc     +
+                jmp     b_pret
++               clr     b_last
                 ldx     b_wp            ; (one started part way in: LONG - k bytes skipped)
                 ldaa    #6
                 staa    0,x

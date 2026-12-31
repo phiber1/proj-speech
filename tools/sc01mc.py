@@ -117,8 +117,6 @@ def data():
     ptr = [f"v_kdrows{where[n][0]}+{where[n][1]}" if n in where else "0" for n in range(len(allc["dim"]))]
     cols.append(("v_kdlh", [("hi", x) for x in ptr]))
     cols.append(("v_kdll", [("lo", x) for x in ptr]))
-    # (the update counter's steps to its next event: 0, 16, 32 (fa fc va) or 40 (the formants))
-    cols.append(("v_ucstep", [min(((t - u - 1) % 0x30) + 1 for t in (0, 16, 32, 40)) for u in range(0x30)]))
     for lab, b in cols:
         assert len(b) <= COL and all(isinstance(v, tuple) or 0 <= v < 256 for v in b), (lab, len(b))
     return cols, roots, len(ents)

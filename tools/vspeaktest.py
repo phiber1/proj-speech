@@ -26,7 +26,8 @@ import al2                                          # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 VMC10 = os.environ.get("VMC10", os.path.expanduser("~/vmc10-linux"))
-LINES = ["THIS IS A TEST.", "WELCOME TO THE FUTURE.", "YOU HAVE 3 NEW MESSAGES, AND 12 MORE!"]
+LINES = ["THIS IS A TEST.", "WELCOME TO THE FUTURE.", "YOU HAVE 3 NEW MESSAGES, AND 12 MORE!",
+         "GAME OVER 10."]   # (the last: a pause before nearly every sound; it once overran the records and froze)
 
 
 def base(card):
