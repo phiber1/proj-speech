@@ -28,7 +28,7 @@ Copy all the .BAS and .BIN files to the MCX32-SD's card.
   SAYAL2.BIN      speaks a few sample sentences
   BANKTEST.BIN    shows what is in each of the 16 flash banks
   speak.pdf       the one-page guide
-  TIPS.md         spellings that fix the words the chip gets wrong
+  TIPS.TXT        spellings that fix the words the chip gets wrong
   README.TXT      this file
 
 
@@ -59,7 +59,7 @@ CTS256A-AL2 reads them. Commas and periods make pauses.
 
 Like the real chip, SPEAK gets some words wrong. Do what owners did
 back then: spell the word the way it should sound (GGAME firms up the
-G in GAME; FIGN says FINE). TIPS.md lists the common ones.
+G in GAME; FIGN says FINE). TIPS.TXT lists the common ones.
 
 
 UPDATING FROM 1.0
