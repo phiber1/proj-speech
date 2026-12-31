@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SPEAK: Votrax</title>
+<!-- The Votrax package's one-pager: "make docs" renders it to docs/speak-votrax.pdf (US
+     Letter) with headless Chromium; the pictures come from tools/shots.py (votrax). -->
+<style>
+  @page { size: 8.5in 11in; margin: 0; }
+  :root {
+    --night: #0d1210; --green: #2fd62f; --leaf: #1f9a2a; --red: #b8402a;
+    --ink: #1c2030; --soft: #5a6078; --paper: #fbfaf6; --tint: #ecf6ec; --warm: #fbf1e6; --amber: #e0864a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 8.5in; height: 11in; overflow: hidden; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 9pt/1.36 "Noto Sans", "DejaVu Sans", sans-serif;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--night); color: #fff; flex-shrink: 0;
+    padding: 0.26in 0.5in 0.18in; border-bottom: 0.1in solid var(--green);
+  }
+  .tag .kicker { color: var(--green); font-weight: 700; letter-spacing: 0.16em; font-size: 8pt; text-transform: uppercase; }
+  .tag h1 { font: 800 17pt/1.15 "Noto Sans Display", "Noto Sans", sans-serif; margin: 3px 0 4px; }
+  .tag p { color: #d8d8d8; font-size: 9.4pt; }
+  .strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.16in; margin-top: 0.16in; }
+  figure img { width: 100%; display: block; image-rendering: pixelated; border: 2px solid #3a3a3a; }
+  figcaption { font-size: 7.6pt; color: #bbbbbb; margin-top: 3px; text-align: center; }
+
+  main { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3in; padding: 0.16in 0.5in 0.04in; }
+  section { margin-bottom: 0.12in; }
+  h2 {
+    font: 800 11pt/1.2 "Noto Sans Display", "Noto Sans", sans-serif; letter-spacing: 0.04em;
+    color: var(--red); text-transform: uppercase; margin: 0 0 5px;
+  }
+  p + p { margin-top: 5px; }
+  ul { list-style: none; }
+  li { padding-left: 13px; position: relative; margin-bottom: 3px; }
+  li::before { content: ""; position: absolute; left: 1px; top: 0.52em; width: 6px; height: 6px; background: var(--green); border: 1px solid var(--leaf); transform: rotate(45deg); }
+  kbd {
+    display: inline-block; min-width: 1.6em; padding: 0 4px; text-align: center;
+    font: 700 8.4pt/1.5 "DejaVu Sans Mono", monospace; background: #fff;
+    border: 1px solid #b8bcc8; border-bottom-width: 2px; border-radius: 3px;
+  }
+  .box { background: var(--tint); border-left: 4px solid var(--leaf); padding: 7px 10px; }
+  .warm { background: var(--warm); border-left-color: var(--amber); }
+  .story p { font-style: italic; }
+  code { font: 8.6pt "DejaVu Sans Mono", monospace; background: #fff; border: 1px solid #dcdee6; padding: 0 3px; border-radius: 2px; white-space: nowrap; }
+  .files { font: 8.2pt/1.5 "DejaVu Sans Mono", monospace; }
+  footer { flex-shrink: 0; padding: 0.08in 0 0.22in; color: var(--soft); font-size: 7.8pt; display: flex; justify-content: space-between; gap: 0.3in; border-top: 1px solid #e2e3ea; margin: 0 0.5in; }
+</style>
+</head>
+<body>
+<header>
+  <div class="tag">
+    <div class="kicker">An Abene program for the TRS-80 MC-10 with the MCX32-SD</div>
+    <h1>SPEAK: The Votrax SC-01 Voice for the MC-10</h1>
+    <p>Type a line and hear it, in the voice of the Votrax SC-01, read by the Type 'n Talk's own rules, with no speech chip at all.</p>
+  </div>
+  <div class="strip">
+    <figure><img src="img/vspeak.png" alt="SPEAK"><figcaption>Type it, hear it</figcaption></figure>
+    <figure><img src="img/vinstall.png" alt="INSTALL"><figcaption>The voice goes into flash, once</figcaption></figure>
+    <figure><img src="img/vbanktest.png" alt="BANKTEST"><figcaption>BANKTEST: banks 6-15 hold the voice</figcaption></figure>
+  </div>
+</header>
+
+<main>
+  <div>
+    <section class="story">
+      <h2>The other voice</h2>
+      <p>In the early 1980s, two speech chips gave home computers a voice. One was General Instrument's
+      SP0256-AL2, sold at Radio Shack. The other was the Votrax SC-01, whose gliding, unmistakably
+      robotic voice spoke from arcade cabinets like Q*bert's, and from the Votrax Type 'n Talk: a box
+      that turned typed text into speech over a serial cable.</p>
+      <p>SPEAK's first voice brought back the SP0256-AL2. This one brings back the Votrax: the Type 'n
+      Talk's own program, running on the MC-10, and the SC-01's voice, glides and all, played through
+      the MC-10's own one-bit sound.</p>
+    </section>
+
+    <section>
+      <h2>What you need</h2>
+      <ul>
+        <li>A TRS-80 MC-10 with the MCX32-SD (its flash, MCX BASIC and SD card).</li>
+        <li>A TV or monitor with sound.</li>
+        <li>These files on the SD card:
+          <div class="files">INSTALL.BAS VERIFY.BIN VOICE6.BIN ... VOICE15.BIN<br>SPEAK.BIN BANKTEST.BIN</div></li>
+      </ul>
+      <p>It also runs in the VMC10 emulator for Linux, started with <code>--mcx32sd</code>.</p>
+    </section>
+
+    <section>
+      <h2>Installing the voice (once)</h2>
+      <p>Type <code>RUN "INSTALL"</code>. It checks flash banks 6-15, asks you to confirm, and writes
+      the voice (80 KB) into them, checking each bank as it goes. It takes about a minute. The voice
+      stays in flash when the power is off, so you only install it once.</p>
+      <div class="box">
+        <p>INSTALL never touches banks 0-5, where the MCX32-SD keeps its firmware and BASIC. If any of
+        banks 6-15 already holds something else, it tells you which, and asks again before erasing it.
+        Answer anything but <kbd>Y</kbd> and nothing is changed. <code>RUNM"BANKTEST"</code> shows
+        what is in your banks.</p>
+        <p>This voice and SPEAK's SP0256-AL2 voice share the flash. Each INSTALL recognizes the other
+        voice and asks before replacing it; to switch, run the other one's INSTALL.</p>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Speaking</h2>
+      <p>Type <code>RUNM"SPEAK"</code>, then a line of up to 128 characters (edited as in BASIC), and
+      press <kbd>ENTER</kbd>. <kbd>BREAK</kbd> returns to BASIC.</p>
+      <ul>
+        <li>SPEAK works out the whole line before it speaks: the wait is about two thirds of the line's
+        own length.</li>
+        <li>Commas and periods make pauses, as they should.</li>
+        <li>Numbers are read one digit at a time, as the Type 'n Talk read them.</li>
+      </ul>
+    </section>
+
+    <section class="box warm">
+      <h2>Just like the real Type 'n Talk</h2>
+      <p>Its rules get some words wrong: COW comes out as "COE", BREAK as "BREEK". They also pause
+      before small words like AND, IS and HAVE, to break a sentence into phrases. Do what owners did:
+      spell it the way it should sound. Typing <code>KHOW</code> says COW, and <code>HAEV</code> skips
+      the pause. TIPS.TXT lists the common ones.</p>
+    </section>
+
+    <section>
+      <h2>How it works</h2>
+      <p>There is no speech chip and no added sound hardware: just the MC-10's one-bit speaker, set
+      about 145,000 times a second.</p>
+      <p>The Type 'n Talk's own program, from its ROM, turns the text into SC-01 phonemes on the MC-10.
+      Its output matches the original ROM's on every one of 4,694 test lines.</p>
+      <p>The SC-01's control logic runs in 6803 code too: how each sound glides into the next, and its
+      pitch. For every pitch period, the MC-10 picks the nearest of 193 sounds worked out ahead of time
+      from a model of the chip and stored in the MCX32-SD's flash.</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <span>Tested in the VMC10 emulator; reports from real hardware are welcome. The rules are the
+  Votrax Type 'n Talk's ROM (Simon Rowe's disassembly); the SC-01's model is MAME's.</span>
+  <span style="white-space: nowrap">Public domain &middot; github.com/phiber1/proj-speech</span>
+</footer>
+</body>
+</html>

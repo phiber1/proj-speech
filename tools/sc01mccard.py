@@ -190,7 +190,10 @@ def main():
     print(f"voice: {len(sounds)} sounds, {used} bytes in banks {BANKS[0]}-{BANKS[-1]} ({len(BANKS) * 8192} bytes)")
     # INSTALL and VERIFY for banks 6-15
     inst = al2card.INSTALL.replace("SP0256-AL2 VOICE INSTALLER", "VOTRAX SC-01 VOICE INSTALLER").replace("{OTHER}", "SP0256-AL2")
-    for a, b in (("BANKS 7-15", "BANKS 6-15"), ("FOR B=7 TO 15", "FOR B=6 TO 15"), ("IF N=9 THEN", "IF N=10 THEN"),
+    # (no SAYAL2 in this package: line 400, where "already installed" goes too, says how to speak)
+    sp = 'PRINT "TO TYPE AND HEAR: RUNM";CHR$(34);"SPEAK";CHR$(34)'
+    for a, b in (('400 PRINT "TO HEAR IT: RUNM";CHR$(34);"SAYAL2";CHR$(34)\n410 ' + sp + "\n", "400 " + sp + "\n"),
+                 ("BANKS 7-15", "BANKS 6-15"), ("FOR B=7 TO 15", "FOR B=6 TO 15"), ("IF N=9 THEN", "IF N=10 THEN"),
                  ("(BANKS 0-6 ARE NEVER TOUCHED.)", "(BANKS 0-5 ARE NEVER TOUCHED.)")):
         assert a in inst, a
         inst = inst.replace(a, b)

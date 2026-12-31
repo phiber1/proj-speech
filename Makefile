@@ -233,7 +233,10 @@ speak-test: al2card
 # docs: the one-pager (docs/onepager.html) to docs/speak.pdf with headless
 # Chromium (the pictures in docs/img come from tools/shots.py: make shots)
 CHROME  ?= chromium
-docs: docs/speak.pdf
+docs: docs/speak.pdf docs/speak-votrax.pdf
+docs/speak-votrax.pdf: docs/onepager-votrax.html $(wildcard docs/img/v*.png) | build
+	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
+	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
 docs/speak.pdf: docs/onepager.html $(wildcard docs/img/*.png) | build
 	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
 	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
@@ -246,12 +249,13 @@ RELEASE_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,7 8 9 10 11 12 13 14 15,VOICE
 VX_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,6 7 8 9 10 11 12 13 14 15,VOICE$(b).BIN) SPEAK.BIN
 ifeq ($(VOICE),votrax)
 # make release VOICE=votrax: the Votrax package, release-votrax/ (its own INSTALL, voice, SPEAK, README, TIPS)
-release: votrax build/sd-flash/BANKTEST.BIN
+release: votrax build/sd-flash/BANKTEST.BIN docs/speak-votrax.pdf
 	rm -rf release-votrax
 	mkdir -p release-votrax
 	cp $(addprefix $(VXSD)/,$(VX_FILES)) release-votrax/
 	cp build/sd-flash/BANKTEST.BIN release-votrax/
 	cp docs/README-votrax.TXT release-votrax/README.TXT
+	cp docs/speak-votrax.pdf release-votrax/speak.pdf
 	python3 tools/md2txt.py TIPS-votrax.md release-votrax/TIPS.TXT
 	@ls release-votrax | wc -l | xargs echo "release-votrax/:" && du -sh release-votrax | cut -f1
 else

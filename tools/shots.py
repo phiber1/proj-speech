@@ -3,7 +3,9 @@
 (headless): INSTALL's last screen, BANKTEST after it, SPEAK with lines
 typed.
 
-  python3 tools/shots.py CARDDIR BANKTEST.BIN
+  python3 tools/shots.py CARDDIR BANKTEST.BIN [votrax]
+
+votrax: the Votrax package's (docs/img/v*.png: its INSTALL writes ten banks)
 
 Public domain (Unlicense)."""
 import os
@@ -35,20 +37,28 @@ def shot(name, card, cmds):
     print(name)
 
 
+VLINES = ["HELLO. I AM YOUR COMPUTER.", "THIS IS THE VOTRAX SC-01.", "WELCOME TO THE FUTURE."]
+VINSTALL = ['type:RUN "INSTALL"\n', "frames:1000", "hold:Y,6", "frames:3200"]
+
+
 def main():
+    global INSTALL, LINES
     card, banktest = sys.argv[1:3]
+    pre = ""
+    if sys.argv[3:] == ["votrax"]:
+        pre, INSTALL, LINES = "v", VINSTALL, VLINES
     os.makedirs(IMG, exist_ok=True)
     tmp = tempfile.mkdtemp()
     try:
         for f in os.listdir(card):
             shutil.copy(os.path.join(card, f), tmp)
         shutil.copy(banktest, os.path.join(tmp, "BANKTEST.BIN"))
-        shot("install", tmp, INSTALL)
-        shot("banktest", tmp, INSTALL + ['type:CLS:RUNM"BANKTEST"\n', "frames:600"])
+        shot(pre + "install", tmp, INSTALL)
+        shot(pre + "banktest", tmp, INSTALL + ['type:CLS:RUNM"BANKTEST"\n', "frames:600"])
         speak = INSTALL + ['type:CLS:RUNM"SPEAK"\n', "frames:200"]
         for t in LINES:
             speak += [f"type:{t}\n", "frames:500"]
-        shot("speak", tmp, speak)
+        shot(pre + "speak", tmp, speak)
     finally:
         shutil.rmtree(tmp)
 
