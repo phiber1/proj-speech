@@ -36,6 +36,9 @@ import model as m                                   # noqa: E402
 import mktest as mk                                 # noqa: E402
 
 banked.use()
+PERIOD = 218 * 37 + 111         # the voice's period in cycles (109.44 Hz): 218 chunks and the old control
+mk.NBYTES = (PERIOD - mk.CTL) // sum(mk.ROUT)     # routine's 111 cycles; the grid's 148: 217 chunks
+assert mk.NBYTES * sum(mk.ROUT) + mk.CTL == PERIOD, "al2card: the control routine doesn't fit the period"
 CAP = 0.06                      # a noise longer than this: a loop of it
 ROOT = al2.ROOT
 SHAPE = None

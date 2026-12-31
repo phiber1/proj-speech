@@ -33,12 +33,14 @@ m.CPS = m.CLOCK / m.FS
 import mktest as mk                                 # noqa: E402
 import phrase as ph                                 # noqa: E402
 
-mk.NBYTES = 218                 # (218 x 37 + 74 = 8140 cycles: 109.94 Hz, the AL2's 91 samples at 10 kHz)
+mk.NBYTES = 218                 # (218 x 37 + the control routine: the banked player's 111 cycles, 8177: 109.44 Hz;
+                                #  al2card sets it from its PERIOD, for either control routine)
 mk.F_HI = 109.94                # (one pitch: no skipping, the polish serves the one loop)
 mk.PRE_MIN, mk.PRE_MAX = 0, 88  # (the period's start: anywhere in it)
 PER = 91                        # the AL2's pitch period (10 kHz samples)
 VARIANT = os.environ.get("AL2_VARIANT", "limit")    # the level's handling (see sounds())
 LEVEL = float(os.environ.get("AL2_LEVEL", "0.2"))   # the median voiced period's rms against full scale
+KNEE = os.environ.get("AL2_KNEE", "tanh")           # "limit"'s knee: tanh (of all over 0.5), a level (smooth above it), none
 LABELS = ("PA1 PA2 PA3 PA4 PA5 OY AY EH KK3 PP JH NN1 IH TT2 RR1 AX MM TT1 DH1 IY EY DD1 UW1 AO AA YY2 AE HH1 "
           "BB1 TH UH UW2 AW DD2 GG3 VV GG1 SH ZH RR2 FF KK2 KK1 ZZ NG LL WW XR WH YY1 CH ER1 ER2 OW DH2 SS NN2 "
           "HH2 OR AR YR GG2 EL BB2").split()
@@ -126,8 +128,11 @@ def sounds():
         x = [v * g for v in x]
         if VARIANT == "phase" and kind == "period":
             x = spread(x)
-        if VARIANT in ("limit", "phase"):
+        if VARIANT in ("limit", "phase") and KNEE == "tanh":
             x = [math.tanh(v) if abs(v) > 0.5 else v for v in x]   # (a soft knee above half scale)
+        elif VARIANT in ("limit", "phase") and KNEE != "none":    # (a knee at KNEE, meeting it smoothly)
+            kn = float(KNEE)
+            x = [v if abs(v) <= kn else math.copysign(kn + (1 - kn) * math.tanh((abs(v) - kn) / (1 - kn)), v) for v in x]
         out[k] = (kind, x)
     return out, plays
 
