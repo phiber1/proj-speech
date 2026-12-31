@@ -20,6 +20,7 @@ longer than CAP are stored as seamless loops of CAP (played whole, the
 first piece from part way in).  Cached in BUILDDIR/al2card.cache.
 
 Public domain (Unlicense)."""
+import cmath
 import math
 import multiprocessing
 import os
@@ -58,17 +59,170 @@ def loop_bits(x, nb):
     return [b - 48 for b in out][3 * len(one):3 * len(one) + nb * 6]
 
 
+EQ_BANDS = [(250 * i, 250 * (i + 1)) for i in range(1, 20)]     # (a noise's spectrum compared in these)
+EQ_ROUNDS = int(os.environ.get("AL2_EQ_ROUNDS", "2"))   # (tilt rounds after the level is chosen)
+EQ_MAX = float(os.environ.get("AL2_EQ_MAX", "15"))       # (the most a band is lifted or cut, dB)
+EQ_LEVEL_LOSS = float(os.environ.get("AL2_EQ_LOSS", "1.5"))   # (a sound may play this much softer than asked for in full
+                                                              #  before it counts against it, dB)
+EQ_DROPS = (0, 3, 6, 9, 12)     # (the levels tried under the full one, dB)
+
+
+def band_power(x, fs):
+    """x's mean square in each EQ band (Hann-windowed frames: any rate)"""
+    N = 1
+    while N < fs * 0.025:
+        N *= 2
+    P, nf = [0.0] * len(EQ_BANDS), 0
+    win = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1)) for i in range(N)]
+    ww = sum(w * w for w in win)
+    for s in range(0, max(1, len(x) - N + 1), N // 2):
+        seg = (list(x[s:s + N]) + [0.0] * N)[:N]
+        mu = sum(seg) / N
+        X = al2.fft([complex((v - mu) * w) for v, w in zip(seg, win)])
+        for j, (lo, hi) in enumerate(EQ_BANDS):
+            P[j] += sum(abs(X[q]) ** 2 for q in range(int(lo * N / fs), int(hi * N / fs))) * 2 / (N * ww)
+        nf += 1
+    return [p / nf for p in P]
+
+
+def noise_chunks(kind, x):
+    rb = sum(mk.ROUT)
+    if kind == "loop":
+        return mk.chunks(loop_bits(x, int(CAP * m.CLOCK / rb)))
+    return mk.chunks(mk.segment_bits(SHAPE, x, int(len(x) / m.FS * m.CLOCK / rb), fs=m.FS))
+
+
+def noise_played(ch, kind):
+    """the noise's chunks as played (looped three times: a loop), through the model's TV path"""
+    tl = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"neq_{os.getpid()}.tl")
+    mk.timeline({"N": ch}, [("N", 0)] * (3 if kind == "loop" else 1), tl)
+    ev = [(int(a), int(b)) for a, b in (ln.split() for ln in open(tl))]
+    y = m.tv(m.averaged(ev), ev[-1][0], 4)
+    return y[int(0.003 * m.OUT):]
+
+
+def noise_eq(kind, x):
+    """AL2_EQ: a noise re-aimed by measuring it as played (the model's TV
+    path) against what the TV should put out (x through the de-emphasis,
+    at SCALE), band by band.  The bit stream can't follow a loud noise's
+    every detail, and the least error then is a softer top: the hiss lost
+    (SS, ZZ's: 6-13 dB at 4-5 kHz), where for a noise only its spectrum is
+    heard.  So first its level: asked for lower (EQ_DROPS), it stops
+    straining and keeps its top at little cost in loudness (ZZ's: 9 dB
+    lower plays 1.8 dB softer, its top 8 dB nearer); then its tilt, round
+    by round.  Scored on the shape (rms dB over the bands within 30 dB of
+    its loudest), and on loudness lost past EQ_LEVEL_LOSS (against the
+    noise asked for in full); the best kept"""
+    xs = x * 3 if kind == "loop" else x
+    want = [p * mk.SCALE ** 2 / (1 + ((lo + hi) / 2 / al2.DE_HZ) ** 2) for p, (lo, hi) in zip(band_power(xs, m.FS), EQ_BANDS)]
+    top = max(want)
+    live = [w > top * 1e-3 for w in want]
+    full = None
+
+    def trial(drop, corr):
+        nonlocal full
+        g = 10 ** (-drop / 20)
+        pts = [(0, corr[0])] + [((lo + hi) / 2, c) for (lo, hi), c in zip(EQ_BANDS, corr)] + [(5000, corr[-1])]
+        tgt = al2.eq_noise(x, pts, loop=(kind == "loop"), deemph=False) if any(corr) else x
+        ch = noise_chunks(kind, [v * g for v in tgt])
+        got = band_power(noise_played(ch, kind), m.OUT)
+        loud = 10 * math.log10(sum(got))
+        if full is None:
+            full = loud
+        err = [10 * math.log10((a + 1e-15) / (w + 1e-15)) for a, w in zip(got, want)]
+        lvl = sum(e * w for e, w, lv in zip(err, want, live) if lv) / sum(w for w, lv in zip(want, live) if lv)
+        shape = math.sqrt(sum((e - lvl) ** 2 for e, lv in zip(err, live) if lv) / sum(live))
+        score = shape + max(0.0, full - loud - EQ_LEVEL_LOSS)
+        return score, ch, [e - lvl for e in err], {"drop": drop, "corr": [round(c, 1) for c in corr],
+                                                   "shape": round(shape, 2), "loss": round(full - loud, 2)}
+    zero = [0.0] * len(EQ_BANDS)
+    best = min((trial(d, zero) for d in EQ_DROPS), key=lambda t: t[0])
+    cur = best
+    for r in range(EQ_ROUNDS):
+        corr = [max(-EQ_MAX, min(EQ_MAX, c - 0.8 * e)) if lv else c
+                for c, e, lv in zip(cur[3]["corr"], cur[2], live)]
+        cur = trial(cur[3]["drop"], corr)
+        if cur[0] < best[0]:
+            best = cur
+    return best[0], best[1], best[3]
+
+
+P_BANDS = [(300, 800), (800, 2000), (2000, 3000), (3000, 3500), (3500, 4000), (4000, 4500), (4500, 5000)]
+P_DROPS = (0, 2, 4, 6, 9, 12)   # (a period's levels tried under the full one, dB)
+EQ_PERIODS = os.environ.get("AL2_EQ_PERIODS", "0") == "1"   # (period_eq: off; by ear (Mark, 2026-12-30) the
+                                                            #  brightness isn't worth its loudness)
+
+
+def period_bands(x, ch):
+    """a period's chunks looped through the model's TV path: each band's
+    power, and its target's (x at SCALE, through the TV's de-emphasis)"""
+    f0 = m.CLOCK / mk.period_cycles()
+    tl = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"peq_{os.getpid()}.tl")
+    mk.timeline({"P": ch}, [("P", 0)] * 24, tl)
+    ev = [(int(a), int(b)) for a, b in (ln.split() for ln in open(tl))]
+    y = m.tv(m.averaged(ev), ev[-1][0], 4)
+    N = int(m.OUT / f0 * 12)
+    seg = y[len(y) // 3: len(y) // 3 + N]
+    w = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1)) for i in range(N)]
+    sw = sum(w)
+    n = len(x)
+    got, want = [], []
+    for lo, hi in P_BANDS:
+        ks = [q for q in range(1, n // 2 + 1) if lo <= q * f0 < hi]
+        got.append(sum(abs(sum(v * wi * cmath.exp(-2j * math.pi * q * f0 * i / m.OUT) for i, (v, wi) in enumerate(zip(seg, w))) * 2 / sw) ** 2
+                       for q in ks))
+        want.append(sum((abs(sum(b * cmath.exp(-2j * math.pi * q * i / n) for i, b in enumerate(x)) * 2 / n) * mk.SCALE
+                         / abs(complex(1, q * f0 / al2.DE_HZ))) ** 2 for q in ks))
+    return got, want
+
+
+def period_eq(k, x):
+    """AL2_EQ: a period asking for more than the speaker's full swing (the
+    loud vowels, at SPEAK 2.0's level) is encoded at a few levels under it
+    (P_DROPS): straining, the bit stream gives up the top of the band first
+    (5-15 dB at 2-5 kHz); asked for less, it keeps it.  Scored as
+    noise_eq() (shape, and loudness lost past EQ_LEVEL_LOSS); the best kept.
+    A period within full swing is encoded once, as asked"""
+    if max(abs(v) for v in x) * mk.SCALE <= 1.0:
+        bits = mk.steady_bits(SHAPE, lambda n: x[:n], 1.0, key=k)[0]
+        return mk.chunks(bits), mk.BASES[k], {"drop": 0}
+    best, full = None, None
+    for drop in P_DROPS:
+        g = 10 ** (-drop / 20)
+        xg = [v * g for v in x]
+        bits = mk.steady_bits(SHAPE, lambda n: xg[:n], 1.0, key=k)[0]
+        ch, base = mk.chunks(bits), mk.BASES[k]
+        got, want = period_bands([v / g for v in base], ch)     # (against the full target: the base unscaled)
+        loud = 10 * math.log10(sum(got))
+        full = loud if full is None else full
+        err = [10 * math.log10((a + 1e-15) / (b + 1e-15)) for a, b in zip(got, want)]
+        top = max(want)
+        live = [b > top * 1e-3 for b in want]
+        lvl = sum(e * b for e, b, lv in zip(err, want, live) if lv) / sum(b for b, lv in zip(want, live) if lv)
+        shape = math.sqrt(sum((e - lvl) ** 2 for e, lv in zip(err, live) if lv) / sum(live))
+        score = shape + max(0.0, full - loud - EQ_LEVEL_LOSS)
+        if best is None or score < best[0]:
+            best = (score, ch, base, {"drop": drop, "shape": round(shape, 2), "loss": round(full - loud, 2)})
+    return best[1], best[2], best[3]
+
+
 def encode(item):
     k, (kind, x) = item
-    rb = sum(mk.ROUT)
     if kind == "period":
+        if al2.EQ and EQ_PERIODS:
+            ch, base, info = period_eq(k, x)
+            return k, {"chunks": ch, "base": base, "eq": info}
         bits = mk.steady_bits(SHAPE, lambda n: x[:n], 1.0, key=k)[0]
         return k, {"chunks": mk.chunks(bits), "base": mk.BASES[k]}
+    d = {"noise": (m.FS, x)}
     if kind == "loop":
-        nb = int(CAP * m.CLOCK / rb)
-        return k, {"chunks": mk.chunks(loop_bits(x, nb)), "noise": (m.FS, x), "loop": True}
-    nb = int(len(x) / m.FS * m.CLOCK / rb)
-    return k, {"chunks": mk.chunks(mk.segment_bits(SHAPE, x, nb, fs=m.FS)), "noise": (m.FS, x)}
+        d["loop"] = True
+    if al2.EQ:
+        score, ch, info = noise_eq(kind, x)
+        d.update(chunks=ch, eq=info, eq_score=score)
+    else:
+        d["chunks"] = noise_chunks(kind, x)
+    return k, d
 
 
 def build(cache):
@@ -371,6 +525,8 @@ def main():
         play += merge_pauses(play_of(labels, plays, data), data)
     play.append(("GO", 0))
     sounds = {k: d["chunks"] for k, d in data.items() if k not in ("GI", "GO")}
+    if al2.EQ:                      # (SPEAK 2.0's voice: packed in name order, the same from any fresh build;
+        sounds = dict(sorted(sounds.items()))   # 1.1's in its cache's order, as released)
     where = banked.pack(sounds)
     used = sum(len(c) + 1 for c in sounds.values())
     print(f"voice: {len(sounds)} sounds, {used} bytes in banks {banked.BANKS[0]}-{banked.BANKS[-1]} "

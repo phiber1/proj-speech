@@ -70,6 +70,8 @@ def main():
     al2card.SHAPE = shape
     data, plays = al2card.build(os.path.join(out, "al2card.cache"))
     sounds = {k: d["chunks"] for k, d in data.items() if k not in ("GI", "GO")}   # (the glides: RAM)
+    if al2.EQ:                                          # (as al2card: SPEAK 2.0's voice in name order)
+        sounds = dict(sorted(sounds.items()))
     where = banked.pack(sounds)
     ram, ram_where = al2card.ram_layout(data)          # (the long idle and the glides, in RAM)
     recs, most = al2card.records(plays, data, where, ram_where)

@@ -17,6 +17,7 @@ segments; its pauses, silence.  Encoded at 10 kHz (the chip's rate: 5 kHz
 of band).  The stored sounds are cached in build/al2.cache.
 
 Public domain (Unlicense)."""
+import cmath
 import math
 import multiprocessing
 import os
@@ -78,6 +79,79 @@ def chip(amp, b, f, n, noise):
     return out
 
 
+EQ = os.environ.get("AL2_EQ", "0") == "1"   # SPEAK 2.0's top end: the exact pre-emphasis (below), noises re-aimed (al2card)
+DE_HZ = 2122                    # the TV's de-emphasis (analog, first order)
+# the chain's own loss on a period (shape's interpolation; the TV path's 15 kHz low-pass), after
+# the exact pre-emphasis: (Hz, dB) measured by listen/exp/chainresp.py, made up for in the targets
+PCORR = [(0, 0.0), (4600, 0.0), (4850, 3.0), (5000, 6.0)]
+
+
+def fft(a):
+    """radix 2 (len a power of 2)"""
+    n = len(a)
+    if n == 1:
+        return list(a)
+    ev, od = fft(a[0::2]), fft(a[1::2])
+    t = [cmath.exp(-2j * math.pi * k / n) * od[k] for k in range(n // 2)]
+    return [ev[k] + t[k] for k in range(n // 2)] + [ev[k] - t[k] for k in range(n // 2)]
+
+
+def curve(f, pts):
+    """dB at f: pts [(Hz, dB)] joined by straight lines"""
+    if f <= pts[0][0]:
+        return pts[0][1]
+    for (f0, d0), (f1, d1) in zip(pts, pts[1:]):
+        if f <= f1:
+            return d0 + (d1 - d0) * (f - f0) / (f1 - f0)
+    return pts[-1][1]
+
+
+def eq_period(x, pts=None):
+    """a period's target, EQ: the TV's analog de-emphasis undone exactly,
+    harmonic by harmonic (its phase too), and the chain's loss (PCORR, or
+    pts) made up"""
+    n = len(x)
+    pts = PCORR if pts is None else pts
+    X = [sum(v * cmath.exp(-2j * math.pi * k * i / n) for i, v in enumerate(x)) / n for k in range(n)]
+    for k in range(n):
+        f = min(k, n - k) * FS10 / n
+        g = complex(1, f / DE_HZ) * 10 ** (curve(f, pts) / 20)
+        X[k] *= g if k <= n // 2 else g.conjugate()
+    return [sum(X[k] * cmath.exp(2j * math.pi * k * i / n) for k in range(n)).real for i in range(n)]
+
+
+def eq_fir(pts, taps=63, deemph=True):
+    """a linear-phase FIR (at 10 kHz): the de-emphasis undone (its
+    magnitude; deemph False: not) times pts' curve; frequency sampling,
+    Hann window"""
+    N = 512
+    H = [(abs(complex(1, min(k, N - k) * FS10 / N / DE_HZ)) if deemph else 1.0) * 10 ** (curve(min(k, N - k) * FS10 / N, pts) / 20)
+         for k in range(N)]
+    h = [sum(H[k] * math.cos(2 * math.pi * k * (i - taps // 2) / N) for k in range(N)) / N for i in range(taps)]
+    return [v * (0.5 - 0.5 * math.cos(2 * math.pi * (i + 1) / (taps + 1))) for i, v in enumerate(h)]
+
+
+def eq_noise(x, pts=(), loop=False, deemph=True):
+    """a noise's target, EQ: eq_fir's filter (zero delay), wrapped round
+    for a loop (it plays end to start)"""
+    h = eq_fir(list(pts) or [(0, 0.0)], deemph=deemph)
+    c, n = len(h) // 2, len(x)
+    out = []
+    for i in range(n):
+        acc = 0.0
+        for j, hv in enumerate(h):
+            k = i + c - j
+            if loop:
+                acc += hv * x[k % n]
+            elif 0 <= k < n:
+                acc += hv * x[k]
+        out.append(acc)
+    return out
+
+
+FS10 = 10000.0
+
+
 def emph(x):
     """the TV's de-emphasis undone (as model.period does)"""
     a = math.exp(-2 * math.pi * 2122 / m.FS)
@@ -101,14 +175,15 @@ def sounds():
                 play.append((None, rpt * per / m.FS))
             elif per == 0:
                 k = f"N{code:02X}_{i}"
-                raw[k] = ("noise", emph(chip(amp, b, f, rpt * 64, True)))
+                nz = chip(amp, b, f, rpt * 64, True)
+                raw[k] = ("noise", eq_noise(nz) if EQ else emph(nz))
                 play.append((k, 1))
             else:
                 sig = (amp, b, f)
                 if sig not in vkeys:
                     vkeys[sig] = f"V{len(vkeys):03d}"
                     x = chip(amp, b, f, PER * 30, False)[-PER:]
-                    raw[vkeys[sig]] = ("period", emph(x))
+                    raw[vkeys[sig]] = ("period", eq_period(x) if EQ else emph(x))
                 play.append((vkeys[sig], rpt))
         plays[code] = play
     # the level: the impulse-struck periods peak ~20x their average (26 dB);
