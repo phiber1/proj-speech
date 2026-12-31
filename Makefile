@@ -28,7 +28,8 @@
 #                   lines; then its speed (cycles per character, the test sentences)
 #   make release    release/: the card's files (INSTALL, the voice, SPEAK, SAYAL2, BANKTEST) and
 #                   speak.pdf (make docs: the one-pager, by headless Chromium; make shots: its
-#                   pictures); make run-release: VMC10 on a card of exactly those files
+#                   pictures); make run-release: VMC10 on a card of exactly those files.
+#                   VOICE=votrax: the Votrax package (release-votrax/) for both
 #   make banktest   build/sd-flash/BANKTEST.BIN: the MCX32-SD's 16 flash banks at a glance (RUNM"BANKTEST")
 #   make voice      the whole inventory and the reference engine's test sentences: the card
 #                   file build/sd-voice/SAY.BIN, played headless, compared (build/voice/); make run-voice
@@ -269,11 +270,13 @@ release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
 	python3 tools/md2txt.py TIPS.md release/TIPS.TXT
 	@ls release | wc -l | xargs echo "release/:" && du -sh release | cut -f1
 endif
+# make run-release: VMC10 on a card of exactly the release's files (VOICE=votrax: release-votrax/'s)
+RUNREL  = $(if $(filter votrax,$(VOICE)),release-votrax,release)
 run-release:
-	rm -rf build/sd-release
-	mkdir -p build/sd-release
-	cp release/*.BAS release/*.BIN build/sd-release/
-	$(EMU) --mcx32sd --sd build/sd-release
+	rm -rf build/sd-$(RUNREL)
+	mkdir -p build/sd-$(RUNREL)
+	cp $(RUNREL)/*.BAS $(RUNREL)/*.BIN build/sd-$(RUNREL)/
+	$(EMU) --mcx32sd --sd build/sd-$(RUNREL)
 
 # the Votrax SC-01: MAME's simulation, standalone (tools/sc01/sc01sim.cpp); its tables and
 # phoneme ROMs from the SC-01 FPGA repository, cloned in votrax-sc01a-vhdl/
