@@ -200,6 +200,7 @@ release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
 	cp $(addprefix build/sd-al2/,$(RELEASE_FILES)) release/
 	cp build/sd-flash/BANKTEST.BIN release/
 	cp docs/speak.pdf release/speak.pdf
+	cp docs/README.TXT TIPS.md release/
 	@ls release | wc -l | xargs echo "release/:" && du -sh release | cut -f1
 run-release:
 	rm -rf build/sd-release
