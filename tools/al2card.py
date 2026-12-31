@@ -374,16 +374,18 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 30 PRINT "MCX32-SD'S FLASH, BANKS 7-15."
 40 PRINT "(BANKS 0-6 ARE NEVER TOUCHED.)"
 50 PRINT:PRINT "CHECKING BANKS 7-15..."
-60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$=""
+60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$="":U=0
 70 FOR B=7 TO 15
 80 F$="VOICE"+MID$(STR$(B),2):LOADM F$
 85 POKE 32752,B:EXEC 32896:IF PEEK(32758)<>0 THEN 600
 90 POKE 32752,B:EXEC 32768:S(B)=2
 100 IF PEEK(32753)=0 THEN S(B)=0:N=N+1
 110 IF S(B)=2 AND PEEK(32754)=1 THEN S(B)=1
+115 IF S(B)=2 THEN POKE 32752,B:EXEC 33024:IF PEEK(32759)=1 THEN S(B)=3:U=U+1
 120 IF S(B)=2 THEN O=O+1:O$=O$+STR$(B)
 130 NEXT
 140 IF N=9 THEN PRINT "THE VOICE IS ALREADY INSTALLED.":GOTO 400
+145 IF U>0 THEN PRINT:PRINT "AN EARLIER VERSION OF THE VOICE":PRINT "IS INSTALLED. INSTALLING":PRINT "REPLACES IT WITH THIS ONE."
 150 PRINT:PRINT "PRESS Y TO INSTALL, ANY OTHER"
 160 PRINT "KEY TO CANCEL."
 170 GOSUB 500:IF A$<>"Y" THEN 520
@@ -429,14 +431,23 @@ def fletcher(data):
     return s1, s2
 
 
+# earlier voices' banks 7-15, Fletcher-16 sums (as fletcher()): INSTALL updates them without the
+# warning for another program's data.  1.0 and 1.1 had the same voice.
+OLD_VOICES = [("1.0/1.1", [(0x147A, 0xDFEF), (0x6240, 0xBA60), (0x27DB, 0x3BC3), (0xE52F, 0x6910), (0xD8A2, 0xD689),
+                           (0x00D7, 0xF0DA), (0xDCC9, 0xF364), (0xE88C, 0x112F), (0xA368, 0x7B5D)])]
+
+
 def verify_asm(path, sums):
     """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF: at 32753
     0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not.
     CHECK ($8080, EXEC 32896): the VOICE file loaded at $5000-$6FFF for bank
     PEEK(32752) against its expected sums (built in): at 32758 0 sound, 1
     damaged (a bad copy on the card would otherwise be written and verified
-    against itself)"""
+    against itself).  OLD ($8100, EXEC 33024): bank PEEK(32752) as it is in
+    flash against an earlier voice's (OLD_VOICES): at 32759 1 if it is one,
+    0 if not"""
     table = "\n".join(f"                fdb     ${a:04X},${b:04X}" for a, b in sums)
+    oldt = "\n".join(f"                fdb     ${a:04X},${b:04X}" for _, v in OLD_VOICES for a, b in v)
     open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF, and empty or not
                 cpu     6801
                 org     $8000
@@ -506,7 +517,57 @@ bad:            ldaa    #1
                 staa    $7FF6
 +               rts
 sums:
-''' + table + "\n")
+''' + table + '''
+                org     $8100
+old:            tpa                     ; (Fletcher-16 of the bank, through the $C000 window)
+                psha
+                sei
+                ldaa    $06
+                psha
+                ldaa    $7FF0
+                staa    $06
+                ldd     #0
+                std     $7FF8
+                std     $7FFA
+                ldx     #$C000
+-               ldab    0,x
+                clra
+                addd    $7FF8
+                std     $7FF8
+                addd    $7FFA
+                std     $7FFA
+                inx
+                cpx     #$E000
+                bne     -
+                pula
+                staa    $06
+                pula
+                tap
+                clr     $7FF7           ; (0: no earlier voice's)
+                ldx     #olds
+                ldab    $7FF0           ; (each voice's table: its bank's sums at (bank - 7) x 4)
+                subb    #7
+                aslb
+                aslb
+                abx
+                ldab    #''' + str(len(OLD_VOICES)) + '''
+-               pshb
+                ldd     $7FF8
+                subd    0,x
+                bne     +
+                ldd     $7FFA
+                subd    2,x
+                bne     +
+                ldaa    #1
+                staa    $7FF7
++               ldab    #36             ; (the next voice's table)
+                abx
+                pulb
+                decb
+                bne     -
+                rts
+olds:
+''' + oldt + "\n")
 
 
 def main():
@@ -538,7 +599,7 @@ def main():
     verify_asm(os.path.join(out, "verify.asm"), [fletcher(bytes(imgs[b])) for b in banked.BANKS])
     subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "verify.p"),
-                    os.path.join(card, "VERIFY.BIN"), "8000", "8000-80FF"], check=True, capture_output=True)
+                    os.path.join(card, "VERIFY.BIN"), "8000", "8000-81FF"], check=True, capture_output=True)
     banked.program(play, {**where, **ram_where}, os.path.join(out, "sayal2.asm"), final="GO")
     open(os.path.join(out, "sayal2.asm"), "a").write("\n".join(ram_asm(ram, ram_where)) + "\n")
     subprocess.run(["asl", "-q", "-L", "-U", "sayal2.asm"], cwd=out, check=True)

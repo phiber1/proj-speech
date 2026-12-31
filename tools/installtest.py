@@ -8,8 +8,12 @@ the flash read back after each:
      every bank as it was
   4. the same answered Y: installed, bank 10 now the voice's
   5. a damaged VOICE file on the card: named, nothing written
+  6. (OLDCARD given) an earlier voice in banks 7-15: named as one, no
+     warning, one question, the voice written
+  7. (OLDCARD) an earlier voice, and another program's data in bank 10:
+     the warning names bank 10 alone
 
-  python3 tools/installtest.py CARDDIR
+  python3 tools/installtest.py CARDDIR [OLDCARD]
 
 Public domain (Unlicense)."""
 import os
@@ -105,6 +109,35 @@ def main():
                and all(banks[b] == empty for b in BANKS), scr[0])
     finally:
         shutil.rmtree(bad_card)
+    # 6, 7: an earlier voice installed (OLDCARD's), then with another program's data in bank 10 too
+    if len(sys.argv) > 2:
+        oldc = sys.argv[2]
+        olds = {b: image(oldc, b) for b in BANKS}
+        assert any(olds[b] != imgs[b] for b in BANKS), "installtest: OLDCARD's voice is this one"
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
+            prev = bytearray(base)
+            for b in BANKS:
+                prev[b * 0x2000:(b + 1) * 0x2000] = olds[b]
+            f.write(prev)
+            p6 = f.name
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
+            mixed = bytearray(prev)
+            mixed[10 * 0x2000:10 * 0x2000 + 16] = b"SOMEONE ELSE'S!!"
+            f.write(mixed)
+            p7 = f.name
+        try:
+            scr, banks = run(p6, card, [start, yes])
+            expect("an earlier voice: named, no warning, then installed", "AN EARLIER VERSION" in scr[0]
+                   and "WARNING" not in scr[0] + scr[1] and "THE VOICE IS INSTALLED." in scr[1]
+                   and all(banks[b] == imgs[b] for b in BANKS), scr[0] + "\n--\n" + scr[1])
+            scr, banks = run(p7, card, [start, yes, yes])
+            expect("an earlier voice and other data: the warning names bank 10 alone",
+                   "AN EARLIER VERSION" in scr[0] and re.search(r"WARNING! BANK\(S\) 10\s*$", scr[1], re.M)
+                   and "THE VOICE IS INSTALLED." in scr[2] and all(banks[b] == imgs[b] for b in BANKS),
+                   scr[0] + "\n--\n" + scr[1] + "\n--\n" + scr[2])
+        finally:
+            os.unlink(p6)
+            os.unlink(p7)
     print("the installer's screen, a fresh board:")
     run_scr, _ = run(seed, card, [start, yes])
     print("      " + run_scr[1].replace("\n", "\n      "))
