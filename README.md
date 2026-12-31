@@ -28,6 +28,11 @@ fix them.
 `RUNM"SAYAL2"` speaks a few test sentences. `RUNM"BANKTEST"` shows what
 is in each of the 16 flash banks.
 
+**Updating from 1.0:** copy the new `SPEAK.BIN` and `SAYAL2.BIN` to the
+card. The voice in flash is unchanged, so there is no need to run INSTALL
+again. Version 1.1 removes the soft "shk" at the start and end of each
+line, and the faint ticking in the pauses between words.
+
 ## How it works
 
 - **The rules.** `src/cts.asm` is the CTS256A-AL2's 432 English rules in
@@ -45,7 +50,10 @@ is in each of the 16 flash banks.
 - **The program.** `src/say.asm` turns each allophone into its play-list
   entries (a fixed recipe per allophone, from `tools/al2card.py`). A line
   too long for one play list is spoken in parts, cut at a comma or
-  sentence pause, with a breath between the parts.
+  sentence pause. Each line starts and ends with a 10 ms glide between
+  the speaker's rest and the player's idle pattern, and each pause is a
+  few long stretches of the idle pattern; both are kept in RAM at
+  `$5600-$5FFF` (`tools/bridges.py`), so the flash holds only the voice.
 
 ## Building
 

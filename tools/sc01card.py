@@ -44,6 +44,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import al2                                          # noqa: E402  (its level and helpers)
 import banked                                       # noqa: E402
+import bridges                                      # noqa: E402
 import model as m                                   # noqa: E402
 import mktest as mk                                 # noqa: E402
 
@@ -192,49 +193,6 @@ def onsets(ents):
     assert len(keys) == len(pers)
     index = {s: i for i, (s, _) in enumerate(ents)}
     return {index[k]: p for k, p in zip(keys, pers)}
-
-
-def glide(ms, up):
-    """a silent bridge between rest and the idle pattern (see SC01_RAMP): its chunks"""
-    rb = sum(mk.ROUT)
-    n = int(ms / 1000 * m.CLOCK / rb)
-    pre, post = 300, 60                                   # (chunks to settle before; fixed idle chunks at the idle end)
-    rest, idl = -1.0, banked.idle_level()
-    lo, hi = (rest, idl) if up else (idl, rest)
-    idle_bits = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
-    pat, levels = [], []
-    def chunk(fixed):
-        for j, c in enumerate(mk.ROUT):
-            pat.append(f"{c}:{idle_bits[j]}" if fixed else str(c))
-    nchunks = pre + n + post
-    for k in range(nchunks):
-        if up:
-            fixed = k >= pre + n
-        else:
-            fixed = k < pre
-        chunk(fixed)
-    # the target, sample by sample (at the encoder's rate), as the speaker's level / SCALE
-    total = nchunks * rb
-    ns = int(total / m.CLOCK * m.FS) + 8
-    x = []
-    for i in range(ns):
-        c = i * m.CLOCK / m.FS / rb                      # (in chunks)
-        if c < pre: v = lo
-        elif c < pre + n:
-            q = 0.5 - 0.5 * math.cos(math.pi * (c - pre) / n)
-            v = lo + (hi - lo) * q
-        else: v = hi
-        x.append(v / mk.SCALE)
-    # (the encoder's weighting for a bridge: SC01_GLIDE="M LP NBQ DE": no voice to mask the
-    # error, so it's counted flat (DE 0) to the TV's band edge, pushing it above, where the TV
-    # removes it; the voice's weighting (DE 2122) treats 5-15 kHz as cheap: hiss there)
-    gm, glp, gnbq, gde = (os.environ.get("SC01_GLIDE", f"{mk.SEARCH} 15000 2 2122").split())
-    out = subprocess.run([SHAPE, ",".join(pat), gm, "48", str(mk.SCALE), glp, gnbq, "-", "0", gde, "0"],
-                         input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
-                         env=dict(os.environ, SHAPE_FS=str(m.FS))).stdout
-    bits = [b - 48 for b in out]
-    ch = [sum(bits[6 * k + j] << (5 - j) for j in range(6)) for k in range(nchunks)]
-    return ch[pre:pre + n] if up else ch[pre:pre + n + post // 2]
 
 
 def stairs(ms, up, P=None):
@@ -403,7 +361,7 @@ def main():
             if os.environ.get("SC01_RAMP_KIND", "stairs") == "stairs":
                 sounds["BI"], sounds["BO"] = stairs(ramp_ms, True), stairs(ramp_ms, False)
             else:
-                sounds["BI"], sounds["BO"] = glide(ramp_ms, True), glide(ramp_ms, False)
+                sounds["BI"], sounds["BO"] = bridges.glide(SHAPE, ramp_ms, True), bridges.glide(SHAPE, ramp_ms, False)
         else:
             al2c = pickle.load(open(os.path.join(ROOT, "build", "al2card", "al2card.cache"), "rb"))
             sounds["BI"], sounds["BO"] = al2c["BI"]["chunks"], al2c["BO"]["chunks"]

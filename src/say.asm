@@ -263,3 +263,4 @@ s_k:            rmb     1
                 if      * > $2000
                 error   "say.asm: past $1FFF"
                 endif
+#include "ramsounds.inc"

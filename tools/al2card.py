@@ -31,6 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import al2                                          # noqa: E402  (sets the 10 kHz voice)
 import banked                                       # noqa: E402
+import bridges                                      # noqa: E402
 import model as m                                   # noqa: E402
 import mktest as mk                                 # noqa: E402
 
@@ -110,13 +111,67 @@ def play_of(labels, plays, data):
     return out
 
 
-def records(plays, data, where):
+RAM_BASE = 0x5600                  # (SPEAK's and SAYAL2's RAM sounds: $5600-$5FFF, free in both)
+
+
+def ram_layout(data):
+    """the sounds the players keep in RAM, not flash (SPEAK 1.1: no reinstall):
+    the long idle (pauses: bridges.pause) and the glides into and out of the
+    idle pattern (bridges.glide, in place of the breaths in flash): {name:
+    chunks}, {name: (bank, address)} (the bank byte is ignored below $C000)"""
+    for name, up in (("GI", True), ("GO", False)):
+        if name not in data:
+            data[name] = {"chunks": bridges.glide(SHAPE, bridges.GLIDE_MS, up)}
+    ram = {"--L": [mk.IDLE] * bridges.LONG_IDLE, "GI": data["GI"]["chunks"], "GO": data["GO"]["chunks"]}
+    where, a = {}, RAM_BASE
+    for n in ("--L", "GI", "GO"):
+        where[n] = (banked.BANKS[0], a)
+        a += len(ram[n]) + 1
+    assert a <= 0x6000, f"al2card: the RAM sounds end at ${a:04X}"
+    return ram, where
+
+
+def ram_asm(ram, where):
+    """the RAM sounds as assembly (each its chunks as page numbers, then its
+    escape: the glide out ends the line, in the end routine)"""
+    L = ["; ramsounds.inc: made by tools/al2card.py (don't edit): the long idle and the glides, in RAM"]
+    for n in ("--L", "GI", "GO"):
+        b = [mk.PAGE0 + c for c in ram[n]] + [mk.ESC_END if n == "GO" else mk.ESC]
+        L.append(f"                org     ${where[n][1]:04X}       ; {n}")
+        for i in range(0, len(b), 16):
+            L.append("                fcb     " + ",".join(f"${v:02X}" for v in b[i:i + 16]))
+    return L
+
+
+def merge_pauses(ents, data):
+    """a play list's runs of short idle entries as long idle entries, as long
+    in all (bridges.pause): fewer control-routine ticks in a pause"""
+    rb = sum(mk.ROUT)
+    out, run = [], 0.0
+    for k, sk in ents + [(None, 0)]:
+        if k == "--":
+            run += (len(data["--"]["chunks"]) - sk) * rb + mk.CTL
+            continue
+        if run:
+            out += [("--L", s2) for s2 in bridges.pause(run)[0]]
+            run = 0.0
+        if k is not None:
+            out.append((k, sk))
+    return out
+
+
+def records(plays, data, where, ram=None):
     """each allophone's play list as records: [(bank, address, count)] for
-    each of the 64 (counts up to 15), and the most entries one has"""
+    each of the 64 (counts up to 15), and the most entries one has; ram (its
+    where): pauses as the long idle in RAM"""
     out, most = [], 0
+    if ram:
+        where = {**where, **ram}
     for lab in al2.LABELS:
         recs = []
         ents = play_of([lab], plays, data)
+        if ram:
+            ents = merge_pauses(ents, data)
         most = max(most, len(ents))
         for e in ents:
             if recs and recs[-1][0] == e and recs[-1][1] < 15:
@@ -127,18 +182,18 @@ def records(plays, data, where):
     return out, most
 
 
-def recipes(path, plays, data, where):
+def recipes(path, plays, data, where, ram=None):
     """the records (records()) for src/say.asm: v_recs, 65 addresses (the
     64 allophones' records, then their end); a record [bank << 4 | count]
     [address], count entries of [bank][address]; v_bi and v_bo the breaths'
     entries (in, before speaking; out, the last)"""
     L = ["; recipes.inc: made by tools/al2card.py (don't edit): the allophones' play lists as records"]
-    for n in ("BI", "BO"):
-        b, a = where[n]
+    for n, src in (("BI", "GI"), ("BO", "GO")):
+        b, a = (ram or where)[src if ram else n]
         L.append(f"v_{n.lower()}:           fcb     {b},${a >> 8:02X},${a & 255:02X}")
     L.append("v_recs:")
     L += [f"                fdb     v_r{i:02d}" for i in range(64)] + ["                fdb     v_rend"]
-    recs, most = records(plays, data, where)
+    recs, most = records(plays, data, where, ram)
     for i, lab in enumerate(al2.LABELS):
         row = [f"${b << 4 | cnt:02X},${a >> 8:02X},${a & 255:02X}" for b, a, cnt in recs[i]]
         L.append(f"v_r{i:02d}:           fcb     " + ",".join(row) + f"   ; {lab}")
@@ -302,14 +357,17 @@ def main():
     SHAPE, out, card = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
     os.makedirs(card, exist_ok=True)
-    data, plays = build(os.path.join(out, "al2card.cache"))
-    play, labels_all = [("BI", 0)], []
+    cache = os.path.join(out, "al2card.cache")
+    data, plays = build(cache)
+    ram, ram_where = ram_layout(data)
+    pickle.dump(data, open(cache, "wb"))
+    play, labels_all = [("GI", 0)], []
     for text in al2.SENTENCES:
         labels = al2.cts(text)
         labels_all += labels
-        play += play_of(labels, plays, data)
-    play.append(("BO", 0))
-    sounds = {k: d["chunks"] for k, d in data.items()}
+        play += merge_pauses(play_of(labels, plays, data), data)
+    play.append(("GO", 0))
+    sounds = {k: d["chunks"] for k, d in data.items() if k not in ("GI", "GO")}
     where = banked.pack(sounds)
     used = sum(len(c) + 1 for c in sounds.values())
     print(f"voice: {len(sounds)} sounds, {used} bytes in banks {banked.BANKS[0]}-{banked.BANKS[-1]} "
@@ -322,23 +380,25 @@ def main():
     subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "verify.p"),
                     os.path.join(card, "VERIFY.BIN"), "8000", "8000-80FF"], check=True, capture_output=True)
-    banked.program(play, where, os.path.join(out, "sayal2.asm"), final="BO")
+    banked.program(play, {**where, **ram_where}, os.path.join(out, "sayal2.asm"), final="GO")
+    open(os.path.join(out, "sayal2.asm"), "a").write("\n".join(ram_asm(ram, ram_where)) + "\n")
     subprocess.run(["asl", "-q", "-L", "-U", "sayal2.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "sayal2.p"),
-                    os.path.join(card, "SAYAL2.BIN"), "0400", "0400-1FFF", "6000-A1FF"], check=True,
+                    os.path.join(card, "SAYAL2.BIN"), "0400", "0400-1FFF", f"{RAM_BASE:04X}-5FFF", "6000-A1FF"], check=True,
                    capture_output=True)
     # SPEAK.BIN: type a line, hear it (src/say.asm: the CTS rules, the recipes, the player)
-    recipes(os.path.join(out, "recipes.inc"), plays, data, where)
+    recipes(os.path.join(out, "recipes.inc"), plays, data, where, ram_where)
+    open(os.path.join(out, "ramsounds.inc"), "w").write("\n".join(ram_asm(ram, ram_where)) + "\n")
     banked.speaker(os.path.join(out, "voice.inc"))
     subprocess.run(["cpp", "-E", "-P", "-w", "-x", "assembler-with-cpp", "-I" + os.path.join(ROOT, "src"),
                     "-I" + os.path.join(ROOT, "build"), "-I.", os.path.join(ROOT, "src", "say.asm"), "-o", "say.s"],
                    cwd=out, check=True)
     subprocess.run(["asl", "-q", "-L", "-U", "say.s"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "say.p"),
-                    os.path.join(card, "SPEAK.BIN"), "0400", "0400-1FFF", "6000-A1FF"], check=True,
+                    os.path.join(card, "SPEAK.BIN"), "0400", "0400-1FFF", f"{RAM_BASE:04X}-5FFF", "6000-A1FF"], check=True,
                    capture_output=True)
     tl = os.path.join(out, "al2.tl")
-    mk.timeline(sounds, play, tl, final="BO")
+    mk.timeline({**sounds, **ram}, play, tl, final="GO")
     al2.render(tl, os.path.join(out, "al2_real_tv.wav"))
 
 

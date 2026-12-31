@@ -69,12 +69,14 @@ def main():
     shape, out, card = sys.argv[1:4]
     al2card.SHAPE = shape
     data, plays = al2card.build(os.path.join(out, "al2card.cache"))
-    sounds = {k: d["chunks"] for k, d in data.items()}
+    sounds = {k: d["chunks"] for k, d in data.items() if k not in ("GI", "GO")}   # (the glides: RAM)
     where = banked.pack(sounds)
-    recs, most = al2card.records(plays, data, where)
+    ram, ram_where = al2card.ram_layout(data)          # (the long idle and the glides, in RAM)
+    recs, most = al2card.records(plays, data, where, ram_where)
+    sounds.update(ram)
     sym = symbols(os.path.join(out, "say.lst"))
     names = {}
-    for n, (b, a) in where.items():
+    for n, (b, a) in {**where, **ram_where}.items():
         for sk in range(len(sounds[n])):
             names[(b, a + sk)] = (n, sk)
     # (the play list's end: SPEAK's, from BASIC's stack, read once it runs)
@@ -84,7 +86,7 @@ def main():
             'type:RUNM"SPEAK"\n', "frames:200", f"mem:{sym['s_pend']:04X},2"]
     pend = int("".join(re.findall(r"mem [0-9A-F]{4}: ([0-9A-F]{2}) ([0-9A-F]{2})",
                                   subprocess.run(args, capture_output=True, text=True).stdout)[0]), 16)
-    plans = [plan(t, recs, most, banked_entry(where, "BI"), banked_entry(where, "BO"), pend) for t in LINES]
+    plans = [plan(t, recs, most, ram_where["GI"], ram_where["GO"], pend) for t in LINES]
     raw = os.path.join(out, "speak.raw")
     for i, parts in enumerate(plans):
         args.append(f"type:{LINES[i]}\n")
@@ -128,14 +130,10 @@ def main():
     print("\n".join(screen))
     # (the first line's sound against the model's)
     tl = os.path.join(out, "speak.tl")
-    mk.timeline(sounds, [names[e] for e in plans[0][0]], tl, final="BO")
+    mk.timeline(sounds, [names[e] for e in plans[0][0]], tl, final="GO")
     subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "vstest.py"),
                     tl, raw, os.path.join(out, "speak")], check=True)
     sys.exit(1 if bad or not back else 0)
-
-
-def banked_entry(where, name):
-    return where[name]
 
 
 if __name__ == "__main__":
