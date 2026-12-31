@@ -234,10 +234,10 @@ speak-test: al2card
 # Chromium (the pictures in docs/img come from tools/shots.py: make shots)
 CHROME  ?= chromium
 docs: docs/speak.pdf docs/speak-votrax.pdf
-docs/speak-votrax.pdf: docs/onepager-votrax.html $(wildcard docs/img/v*.png) | build
+docs/speak-votrax.pdf: docs/onepager-votrax.html docs/img/vspeak.png docs/img/vinstall.png docs/img/vbanktest.png | build
 	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
 	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
-docs/speak.pdf: docs/onepager.html $(wildcard docs/img/*.png) | build
+docs/speak.pdf: docs/onepager.html docs/img/speak.png docs/img/install.png docs/img/banktest.png | build
 	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
 	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
 shots: al2card build/sd-flash/BANKTEST.BIN
