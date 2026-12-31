@@ -141,6 +141,9 @@ def maker(h, g):
     def make(n):
         y = al2.emph(resample(h, n))
         y = [math.tanh(v * g) if abs(v * g) > 0.5 else v * g for v in y]
+        if os.environ.get("SPEECH_IDLE") and not banked.REST:   # (the voice centered on the idle's level, scaled to fit)
+            lv = banked.idle_level()
+            y = [v * (1 + lv) + lv / mk.SCALE for v in y]
         if banked.REST:                                # (its average just above rest by its own swing)
             o = min(0.0, -1 / mk.SCALE - min(y) + float(os.environ.get("SC01_REST_MARGIN", "0.03")))
             cls = os.environ.get("SC01_REST_CLASSES")   # (the levels allowed, e.g. "-0.6,0": the lowest that fits)
@@ -196,7 +199,7 @@ def glide(ms, up):
     rb = sum(mk.ROUT)
     n = int(ms / 1000 * m.CLOCK / rb)
     pre, post = 300, 60                                   # (chunks to settle before; fixed idle chunks at the idle end)
-    rest, idl = -1.0, 2 * 18 / 37 - 1
+    rest, idl = -1.0, banked.idle_level()
     lo, hi = (rest, idl) if up else (idl, rest)
     idle_bits = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
     pat, levels = [], []

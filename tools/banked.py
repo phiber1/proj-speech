@@ -57,6 +57,18 @@ GRID = os.environ.get("SPEECH_CTL") == "grid"
 REST = os.environ.get("SPEECH_REST") == "1"
 if REST:
     mk.IDLE = 0
+# SPEECH_IDLE=chunk: the idle pattern (and so the pauses' level, and the grid routine's bits):
+# a level nearer rest makes the jump at a line's ends smaller; the voice is then centered on
+# it, with less room (sc01card scales it to fit)
+if os.environ.get("SPEECH_IDLE"):
+    mk.IDLE = int(os.environ["SPEECH_IDLE"], 0)
+
+
+def idle_level(chunk=None):
+    """the idle pattern's average level, in the encoder's units (-1 rest .. +1)"""
+    c = mk.IDLE if chunk is None else chunk
+    holds = [4, 4, 4, 14, 4, 7]
+    return 2 * sum(h for j, h in enumerate(holds) if (c >> (5 - j)) & 1) / 37 - 1
 if GRID:
     _IDLE = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
     if os.environ.get("SPEECH_CTL_BITS") == "mid":     # (experiment: the routine's bits the idle pattern's even at rest)
