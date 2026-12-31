@@ -98,7 +98,8 @@
       <h2>Installing the voice (once)</h2>
       <p>Type <code>RUN "INSTALL"</code>. It checks flash banks 7-15, asks you to confirm, and writes
       the voice (70 KB) into them, checking each bank as it goes. It takes about a minute. The voice
-      stays in flash when the power is off, so you only install it once.</p>
+      stays in flash when the power is off, so you only install it once. Updating from an earlier
+      version? Run INSTALL again: it recognizes the earlier voice and replaces it.</p>
       <div class="box">
         <p>INSTALL never touches banks 0-6, where the MCX32-SD keeps its firmware and BASIC. If any of
         banks 7-15 already holds something else, it tells you which, and asks again before erasing it.

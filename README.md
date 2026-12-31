@@ -28,10 +28,13 @@ fix them.
 `RUNM"SAYAL2"` speaks a few test sentences. `RUNM"BANKTEST"` shows what
 is in each of the 16 flash banks.
 
-**Updating from 1.0:** copy the new `SPEAK.BIN` and `SAYAL2.BIN` to the
-card. The voice in flash is unchanged, so there is no need to run INSTALL
-again. Version 1.1 removes the soft "shk" at the start and end of each
-line, and the faint ticking in the pauses between words.
+**Updating from 1.0 or 1.1:** version 2.0 has a new voice, so copy all
+the `.BAS` and `.BIN` files to the card and `RUN "INSTALL"` once more.
+INSTALL recognizes the earlier voice and replaces it. Version 2.0's voice
+is louder, nearer the real chip's, with its hiss sounds (S, Z, SH, F) back
+to full strength and brightness. Version 1.1 removed the soft "shk" at
+the start and end of each line, and the faint ticking in the pauses
+between words.
 
 ## How it works
 
