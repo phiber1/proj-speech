@@ -36,6 +36,7 @@ import math
 import multiprocessing
 import os
 import pickle
+import struct
 import subprocess
 import sys
 import tempfile
@@ -181,6 +182,102 @@ def onsets(ents):
     return {index[k]: p for k, p in zip(keys, pers)}
 
 
+def glide(ms, up):
+    """a silent bridge between rest and the idle pattern (see SC01_RAMP): its chunks"""
+    rb = sum(mk.ROUT)
+    n = int(ms / 1000 * m.CLOCK / rb)
+    pre, post = 300, 60                                   # (chunks to settle before; fixed idle chunks at the idle end)
+    rest, idl = -1.0, 2 * 18 / 37 - 1
+    lo, hi = (rest, idl) if up else (idl, rest)
+    idle_bits = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
+    pat, levels = [], []
+    def chunk(fixed):
+        for j, c in enumerate(mk.ROUT):
+            pat.append(f"{c}:{idle_bits[j]}" if fixed else str(c))
+    nchunks = pre + n + post
+    for k in range(nchunks):
+        if up:
+            fixed = k >= pre + n
+        else:
+            fixed = k < pre
+        chunk(fixed)
+    # the target, sample by sample (at the encoder's rate), as the speaker's level / SCALE
+    total = nchunks * rb
+    ns = int(total / m.CLOCK * m.FS) + 8
+    x = []
+    for i in range(ns):
+        c = i * m.CLOCK / m.FS / rb                      # (in chunks)
+        if c < pre: v = lo
+        elif c < pre + n:
+            q = 0.5 - 0.5 * math.cos(math.pi * (c - pre) / n)
+            v = lo + (hi - lo) * q
+        else: v = hi
+        x.append(v / mk.SCALE)
+    # (the encoder's weighting for a bridge: SC01_GLIDE="M LP NBQ DE": no voice to mask the
+    # error, so it's counted flat (DE 0) to the TV's band edge, pushing it above, where the TV
+    # removes it; the voice's weighting (DE 2122) treats 5-15 kHz as cheap: hiss there)
+    gm, glp, gnbq, gde = (os.environ.get("SC01_GLIDE", f"{mk.SEARCH} 15000 2 2122").split())
+    out = subprocess.run([SHAPE, ",".join(pat), gm, "48", str(mk.SCALE), glp, gnbq, "-", "0", gde, "0"],
+                         input=struct.pack("<%df" % len(x), *x), capture_output=True, check=True,
+                         env=dict(os.environ, SHAPE_FS=str(m.FS))).stdout
+    bits = [b - 48 for b in out]
+    ch = [sum(bits[6 * k + j] << (5 - j) for j in range(6)) for k in range(nchunks)]
+    return ch[pre:pre + n] if up else ch[pre:pre + n + post // 2]
+
+
+def stairs(ms, up, P=None):
+    """a silent bridge between rest and the idle pattern: a staircase of patterns
+    that repeat every P chunks (a repeating pattern makes no noise, only tones at
+    its rate and above, which the TV's de-emphasis and the ear cut), each level's
+    the pattern with the weakest tones (weighed as heard); the average level from
+    rest (no 1s) to the idle pattern's on a raised cosine.  Every step in average
+    level thumps through the TV's coupling, as big as the step: P chunks make the
+    steps 1/P as big (P=4: 1/148 of the swing, ~37 dB under the whole jump)"""
+    import cmath
+    import itertools
+    P = P or int(os.environ.get("SC01_STAIRS_P", "4"))
+    holds = [4, 4, 4, 14, 4, 7]
+    offs = [0, 4, 8, 12, 26, 30]
+    L = 37 * P
+    def tones(p):
+        e = 0.0
+        for hk in range(1, P):                            # (the lines below 24.2 kHz: CLOCK / L x hk)
+            f = m.CLOCK / L * hk
+            w = 2 * math.pi * hk / L
+            c = 0
+            for k in range(P):
+                for j in range(6):
+                    if (p[k] >> (5 - j)) & 1:
+                        a0 = 37 * k + offs[j]
+                        c += (cmath.exp(-1j * w * a0) - cmath.exp(-1j * w * (a0 + holds[j]))) / (1j * w)
+            tv = 1 / (1 + (f / 2122) ** 2) / (1 + (f / 15000) ** 8)
+            e += abs(c) ** 2 * tv
+        return e
+    # the single chunks: the quietest pattern for each hold-sum up to the idle's (18)
+    single = {}
+    for c in range(64):
+        h = sum(holds[j] for j in range(6) if (c >> (5 - j)) & 1)
+        if h <= 18 and (h not in single or bin(c).count("1") < bin(single[h]).count("1")):
+            single[h] = c
+    single[18] = mk.IDLE
+    best = {}
+    for combo in itertools.combinations_with_replacement(sorted(single), P):
+        h = sum(combo)
+        for p in set(itertools.permutations([single[v] for v in combo])):
+            t = tones(p)
+            if h not in best or t < best[h][0]:
+                best[h] = (t, p)
+    top = 18 * P
+    levels = sorted(best)
+    n = int(ms / 1000 * m.CLOCK / L)
+    out = []
+    for k in range(n):
+        q = 0.5 - 0.5 * math.cos(math.pi * (k + 0.5) / n)
+        t = top * (q if up else 1 - q)
+        h = min(levels, key=lambda v: abs(v - t))
+        out += list(best[h][1])
+    return out + ([] if up else [0] * 8)
+
 def main():
     global SHAPE
     SHAPE, settings, periods, mapp, out = sys.argv[1:6]
@@ -282,8 +379,20 @@ def main():
             lag -= pause(play, lag)
         # (the breaths at the ends, as SPEAK plays them: the AL2's, from its card's cache: in from
         # the speaker at rest, out to it, so the line doesn't click in and out)
-        al2c = pickle.load(open(os.path.join(ROOT, "build", "al2card", "al2card.cache"), "rb"))
-        sounds["BI"], sounds["BO"] = al2c["BI"]["chunks"], al2c["BO"]["chunks"]
+        ramp_ms = float(os.environ.get("SC01_RAMP", "0"))
+        if ramp_ms:
+            # (or encoded glides: the speaker's average level from rest (all 0s: -1 in the
+            # encoder's units) to the idle pattern's (its 1s held 18 of 37 cycles: -0.027), on a
+            # raised cosine, every bit chosen by the encoder with its error pushed above the
+            # TV's band; idle chunks fixed after (or before, going out) so it lands exactly on
+            # the idle pattern.  The AL2's breaths hide the jump instead: heard as "SHK")
+            if os.environ.get("SC01_RAMP_KIND", "stairs") == "stairs":
+                sounds["BI"], sounds["BO"] = stairs(ramp_ms, True), stairs(ramp_ms, False)
+            else:
+                sounds["BI"], sounds["BO"] = glide(ramp_ms, True), glide(ramp_ms, False)
+        else:
+            al2c = pickle.load(open(os.path.join(ROOT, "build", "al2card", "al2card.cache"), "rb"))
+            sounds["BI"], sounds["BO"] = al2c["BI"]["chunks"], al2c["BO"]["chunks"]
         play = [("BI", 0)] + play + [("BO", 0)]
         nm = os.path.splitext(os.path.basename(logp))[0]
         tl = os.path.join(out, nm + ".tl")
