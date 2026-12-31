@@ -15,6 +15,12 @@
 //              asks for the next (A/R), as the Type 'n Talk does; then STOP
 //   OUT.raw    the samples, float32 little-endian, at CLOCK/18 (40 kHz at the
 //              default 720 kHz)
+//   -n ENTRIES each commit's settings replaced by the nearest of ENTRIES (one
+//              setting a line: va fa fc f1 f2 f2q f3), by the settings, weighted
+//              2 2 1 2 1 1 2 (sc01card's nearest(): what the MC-10 can compute)
+//   -T TABLES  with -n: the distance through sc01metric's tables instead (each
+//              register to a coordinate; a setting with noise among the noisy
+//              entries only, one without among the voiced)
 //   -l LOG     one line per pitch period: sample, phoneme, va fa fc f1 f2 f2q f3,
 //              the closure counter, the previous period's length (samples), the
 //              closure latch (1: a stop's closure: the output fades out and stays
@@ -144,7 +150,7 @@ static int run_periods(const char *romp, const char *setp, const char *outp, dou
 
 int main(int argc, char **argv)
 {
-	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *setp = nullptr; int variants = 1; bool onset = false;
+	double clock = 720000; int infl = 0; const char *logp = nullptr; const char *timed = nullptr; const char *mapp = nullptr; const char *nearp = nullptr; const char *tabp = nullptr; const char *setp = nullptr; int variants = 1; bool onset = false;
 	int a = 1;
 	for(; a < argc && argv[a][0] == '-'; a++) {
 		if(!strcmp(argv[a], "-c")) clock = atof(argv[++a]);
@@ -152,6 +158,8 @@ int main(int argc, char **argv)
 		else if(!strcmp(argv[a], "-l")) logp = argv[++a];
 		else if(!strcmp(argv[a], "-t")) timed = argv[++a];
 		else if(!strcmp(argv[a], "-m")) mapp = argv[++a];
+		else if(!strcmp(argv[a], "-n")) nearp = argv[++a];
+		else if(!strcmp(argv[a], "-T")) tabp = argv[++a];
 		else if(!strcmp(argv[a], "-p")) setp = argv[++a];
 		else if(!strcmp(argv[a], "-k")) variants = atoi(argv[++a]);
 		else if(!strcmp(argv[a], "-o")) onset = true;
@@ -192,6 +200,38 @@ int main(int argc, char **argv)
 			if(it == map.end()) { missed++; return; }
 			mapped++;
 			va = it->second[0]; fa = it->second[1]; fc = it->second[2]; f1 = it->second[3]; f2 = it->second[4]; f2q = it->second[5]; f3 = it->second[6];
+		};
+	}
+	static std::vector<std::array<int, 7>> near;
+	if(nearp) {
+		FILE *nf = fopen(nearp, "r");
+		if(!nf) { fprintf(stderr, "sc01sim: can't read %s\n", nearp); return 1; }
+		std::array<int, 7> e;
+		while(fscanf(nf, "%d %d %d %d %d %d %d", &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &e[6]) == 7) near.push_back(e);
+		fclose(nf);
+		static int tab[7][32]; static bool tabs = false;
+		if(tabp) {
+			FILE *tf = fopen(tabp, "r");
+			if(!tf) { fprintf(stderr, "sc01sim: can't read %s\n", tabp); return 1; }
+			static const int nv[7] = {16, 16, 16, 16, 32, 16, 16};
+			for(int j = 0; j < 7; j++) for(int x = 0; x < nv[j]; x++) if(fscanf(tf, "%d", &tab[j][x]) != 1) { fprintf(stderr, "sc01sim: %s: short\n", tabp); return 1; }
+			fclose(tf);
+			tabs = true;
+		}
+		chip.remap = [&](u8 &va, u8 &fa, u8 &fc, u8 &f1, u8 &f2, u8 &f2q, u8 &f3) {
+			if(va == 0 && fa == 0) return;
+			static const int w[7] = {2, 2, 1, 2, 1, 1, 2};
+			int s[7] = {va, fa, fc, f1, f2, f2q, f3}, best = -1; long bd = 0;
+			for(size_t i = 0; i < near.size(); i++) {
+				long d = 0;
+				if(tabs) {
+					if((near[i][1] > 0) != (fa > 0)) continue;
+					for(int j = 0; j < 7; j++) { long x = tab[j][s[j]] - tab[j][near[i][j]]; d += x * x; }
+				} else
+					for(int j = 0; j < 7; j++) d += w[j] * (s[j] - near[i][j]) * (s[j] - near[i][j]);
+				if(best < 0 || d < bd) { bd = d; best = (int)i; }    // (ties: the first, as Python's min)
+			}
+			va = near[best][0]; fa = near[best][1]; fc = near[best][2]; f1 = near[best][3]; f2 = near[best][4]; f2q = near[best][5]; f3 = near[best][6];
 		};
 	}
 	size_t next = 0; long n = 0, last_commit = 0; int cur = 0x3f;

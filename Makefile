@@ -240,6 +240,8 @@ build/sc01sim: tools/sc01/sc01sim.cpp tools/sc01/sc01core.h $(SC01REPO)/mame-fp/
 build/sc01vq: tools/sc01/sc01vq.cpp tools/sc01/sc01core.h $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
 	g++ -O2 -Wall -Wno-unused-function -std=c++17 -I$(SC01REPO)/mame-fp -Itools/sc01 -o $@ $<
 
+build/sc01metric: tools/sc01/sc01metric.cpp tools/sc01/sc01core.h $(SC01REPO)/mame-fp/votrax_rom_tables.h | build
+	g++ -O2 -Wall -Wno-unused-function -std=c++17 -I$(SC01REPO)/mame-fp -Itools/sc01 -o $@ $<
 build/specdist: tools/sc01/specdist.cpp | build
 	g++ -O2 -Wall -std=c++17 -o $@ $<
 
