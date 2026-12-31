@@ -243,6 +243,18 @@ shots: al2card build/sd-flash/BANKTEST.BIN
 # release: every file the card needs, under its card name, and the one-pager,
 # in release/ (kept in the repository)
 RELEASE_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,7 8 9 10 11 12 13 14 15,VOICE$(b).BIN) SPEAK.BIN SAYAL2.BIN
+VX_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,6 7 8 9 10 11 12 13 14 15,VOICE$(b).BIN) SPEAK.BIN
+ifeq ($(VOICE),votrax)
+# make release VOICE=votrax: the Votrax package, release-votrax/ (its own INSTALL, voice, SPEAK, README, TIPS)
+release: votrax build/sd-flash/BANKTEST.BIN
+	rm -rf release-votrax
+	mkdir -p release-votrax
+	cp $(addprefix $(VXSD)/,$(VX_FILES)) release-votrax/
+	cp build/sd-flash/BANKTEST.BIN release-votrax/
+	cp docs/README-votrax.TXT release-votrax/README.TXT
+	python3 tools/md2txt.py TIPS-votrax.md release-votrax/TIPS.TXT
+	@ls release-votrax | wc -l | xargs echo "release-votrax/:" && du -sh release-votrax | cut -f1
+else
 release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
 	rm -rf release
 	mkdir -p release
@@ -252,6 +264,7 @@ release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
 	cp docs/README.TXT release/
 	python3 tools/md2txt.py TIPS.md release/TIPS.TXT
 	@ls release | wc -l | xargs echo "release/:" && du -sh release | cut -f1
+endif
 run-release:
 	rm -rf build/sd-release
 	mkdir -p build/sd-release

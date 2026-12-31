@@ -1,5 +1,5 @@
-SPEAK 2.0: THE SP0256-AL2 VOICE FOR THE TRS-80 MC-10
-=====================================================
+SPEAK 2.0.1: THE SP0256-AL2 VOICE FOR THE TRS-80 MC-10
+=======================================================
 
 Type a line and hear it, in the voice of the SP0256-AL2 speech chip
 that Radio Shack sold in the 1980s, read by the CTS256A-AL2's own
@@ -50,6 +50,15 @@ If INSTALL says a VOICE file IS DAMAGED, nothing was changed: copy
 that file to the card again from this package, then rerun INSTALL.
 
 
+THE TWO VOICES
+--------------
+SPEAK also comes with the Votrax SC-01's voice and the Type 'n Talk's
+rules (a separate package). The two voices share the flash: only one
+is installed at a time. Each INSTALL recognizes the other voice, says
+so, and asks before replacing it. To switch, run the other package's
+INSTALL; each SPEAK checks that its own voice is there.
+
+
 SPEAKING
 --------
 Type RUNM"SPEAK", then a line of up to 128 characters (edited as in
@@ -63,16 +72,22 @@ back then: spell the word the way it should sound (GGAME firms up the
 G in GAME; FIGN says FINE). TIPS.TXT lists the common ones.
 
 
-UPDATING FROM 1.0 OR 1.1
-------------------------
-Version 2.0 has a new voice, so it must be installed once more. Copy
-all the .BAS and .BIN files from this package to the card (replacing
-the old ones), then type RUN "INSTALL". It recognizes the earlier
-voice, asks you to confirm, and replaces it in about a minute.
+UPDATING
+--------
+From 2.0: only INSTALL.BAS and VERIFY.BIN changed (the voice didn't).
+Copy them to the card; there is no need to run INSTALL again.
+
+From 1.0 or 1.1: version 2.0 has a new voice, so it must be installed
+once more. Copy all the .BAS and .BIN files from this package to the
+card (replacing the old ones), then type RUN "INSTALL". It recognizes
+the earlier voice, asks you to confirm, and replaces it in about a
+minute.
 
 
 WHAT'S NEW
 ----------
+2.0.1  INSTALL recognizes the Votrax voice (SPEAK's other voice) and
+     asks before replacing it, instead of warning of other data.
 2.0  A louder voice, nearer the real chip's. The hiss sounds (S, Z,
      SH, F and the rest) are back to their full strength and
      brightness, and Z no longer wavers ("USERS"). Run INSTALL once.
