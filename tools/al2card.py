@@ -374,18 +374,19 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 30 PRINT "MCX32-SD'S FLASH, BANKS 7-15."
 40 PRINT "(BANKS 0-6 ARE NEVER TOUCHED.)"
 50 PRINT:PRINT "CHECKING BANKS 7-15..."
-60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$="":U=0
+60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$="":U=0:KK=0
 70 FOR B=7 TO 15
 80 F$="VOICE"+MID$(STR$(B),2):LOADM F$
 85 POKE 32752,B:EXEC 32896:IF PEEK(32758)<>0 THEN 600
 90 POKE 32752,B:EXEC 32768:S(B)=2
 100 IF PEEK(32753)=0 THEN S(B)=0:N=N+1
 110 IF S(B)=2 AND PEEK(32754)=1 THEN S(B)=1
-115 IF S(B)=2 THEN POKE 32752,B:EXEC 33024:IF PEEK(32759)=1 THEN S(B)=3:U=U+1
+115 IF S(B)=2 THEN POKE 32752,B:EXEC 33024:K=PEEK(32759):IF K>0 THEN S(B)=3:U=U+1:KK=K
 120 IF S(B)=2 THEN O=O+1:O$=O$+STR$(B)
 130 NEXT
 140 IF N=9 THEN PRINT "THE VOICE IS ALREADY INSTALLED.":GOTO 400
-145 IF U>0 THEN PRINT:PRINT "AN EARLIER VERSION OF THE VOICE":PRINT "IS INSTALLED. INSTALLING":PRINT "REPLACES IT WITH THIS ONE."
+145 IF U>0 AND KK=1 THEN PRINT:PRINT "AN EARLIER VERSION OF THE VOICE":PRINT "IS INSTALLED. INSTALLING":PRINT "REPLACES IT WITH THIS ONE."
+146 IF U>0 AND KK=2 THEN PRINT:PRINT "THE {OTHER} VOICE IS":PRINT "INSTALLED. INSTALLING REPLACES":PRINT "IT WITH THIS ONE."
 150 PRINT:PRINT "PRESS Y TO INSTALL, ANY OTHER"
 160 PRINT "KEY TO CANCEL."
 170 GOSUB 500:IF A$<>"Y" THEN 520
@@ -431,24 +432,38 @@ def fletcher(data):
     return s1, s2
 
 
-# earlier voices' banks 7-15, Fletcher-16 sums (as fletcher()): INSTALL updates them without the
-# warning for another program's data.  1.0 and 1.1 had the same voice.
-OLD_VOICES = [("1.0/1.1", [(0x147A, 0xDFEF), (0x6240, 0xBA60), (0x27DB, 0x3BC3), (0xE52F, 0x6910), (0xD8A2, 0xD689),
-                           (0x00D7, 0xF0DA), (0xDCC9, 0xF364), (0xE88C, 0x112F), (0xA368, 0x7B5D)])]
+# the voices INSTALL knows in flash, by each bank's Fletcher-16 sums (fletcher()): kind 1, an earlier
+# version of this voice (updated without the warning for another program's data); kind 2, the other
+# voice (the AL2's and the Votrax's share banks 7-15: replaced, said so).  VOTRAX_1_0: tools/sc01mccard.py's
+# card (make votrax; again if that voice changes).  1.0 and 1.1 had the same AL2 voice.
+AL2_1X = {7: (0x147A, 0xDFEF), 8: (0x6240, 0xBA60), 9: (0x27DB, 0x3BC3), 10: (0xE52F, 0x6910), 11: (0xD8A2, 0xD689),
+          12: (0x00D7, 0xF0DA), 13: (0xDCC9, 0xF364), 14: (0xE88C, 0x112F), 15: (0xA368, 0x7B5D)}
+AL2_2_0 = {7: (0xBA33, 0x946C), 8: (0xBD8F, 0x13D2), 9: (0x2458, 0x8445), 10: (0xF045, 0xD735), 11: (0xF48B, 0xB405),
+           12: (0x0369, 0x6E1B), 13: (0xDB81, 0x2675), 14: (0xF1B2, 0xE5CE), 15: (0xD0AD, 0x6BBD)}
+VOTRAX_1_0 = {7: (0x5211, 0xC2FC), 8: (0x1169, 0x91CF), 9: (0xE506, 0x278B), 10: (0x273A, 0x0A3C), 11: (0x1D43, 0x7574),
+              12: (0x4F6C, 0x57B2), 13: (0x642F, 0xFEAC), 14: (0x57F2, 0x43D5), 15: (0x8E4B, 0x84E2)}
+OLD_VOICES = [("SP0256-AL2 1.0/1.1", 1, AL2_1X), ("Votrax SC-01 1.0", 2, VOTRAX_1_0)]
 
 
 def verify_asm(path, sums, first=7, olds=None):
+    banks = list(range(first, first + len(sums)))
     """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF: at 32753
     0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not.
     CHECK ($8080, EXEC 32896): the VOICE file loaded at $5000-$6FFF for bank
     PEEK(32752) against its expected sums (built in): at 32758 0 sound, 1
     damaged (a bad copy on the card would otherwise be written and verified
     against itself).  OLD ($8100, EXEC 33024): bank PEEK(32752) as it is in
-    flash against an earlier voice's (OLD_VOICES): at 32759 1 if it is one,
-    0 if not"""
+    flash against the voices it knows (OLD_VOICES: name, kind, sums): at
+    32759 the kind of the one it is (1 an earlier version of this voice, 2
+    the other voice), 0 none"""
     table = "\n".join(f"                fdb     ${a:04X},${b:04X}" for a, b in sums)
     olds = OLD_VOICES if olds is None else olds         # (first: the voice's first bank; olds: earlier voices')
-    oldt = "\n".join(f"                fdb     ${a:04X},${b:04X}" for _, v in olds for a, b in v) or "                fdb     0"
+    stride = 1 + 4 * len(banks)                        # (a voice's table: its kind, then each bank's sums)
+    rows = []
+    for _, kind, v in olds:
+        rows.append(f"                fcb     {kind}")
+        rows += [f"                fdb     ${v.get(b, (0, 0))[0]:04X},${v.get(b, (0, 0))[1]:04X}" for b in banks]
+    oldt = "\n".join(rows) or "                fdb     0"
     open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF, and empty or not
                 cpu     6801
                 org     $8000
@@ -544,24 +559,30 @@ old:            tpa                     ; (Fletcher-16 of the bank, through the 
                 staa    $06
                 pula
                 tap
-                clr     $7FF7           ; (0: no earlier voice's)
+                clr     $7FF7           ; (0: none it knows)
                 ldx     #olds
-                ldab    $7FF0           ; (each voice's table: its bank's sums at (bank - first) x 4)
+                ldab    #''' + str(len(olds)) + '''
+                beq     olde
+-               pshb
+                ldaa    0,x             ; (this voice's kind)
+                staa    $7FFC
+                inx
+                pshx
+                ldab    $7FF0           ; (its sums for the bank: at (bank - first) x 4)
                 subb    #''' + str(first) + '''
                 aslb
                 aslb
                 abx
-                ldab    #''' + str(len(olds)) + ("\n                beq     olde            ; (no earlier voice to know)" if not olds else "") + '''
--               pshb
                 ldd     $7FF8
                 subd    0,x
                 bne     +
                 ldd     $7FFA
                 subd    2,x
                 bne     +
-                ldaa    #1
+                ldaa    $7FFC
                 staa    $7FF7
-+               ldab    #36             ; (the next voice's table)
++               pulx
+                ldab    #''' + str(stride - 1) + '''          ; (the next voice's table)
                 abx
                 pulb
                 decb
@@ -595,7 +616,7 @@ def main():
           f"({len(banked.BANKS) * 8192} bytes); play list {len(play)} entries ({3 * len(play)} bytes)")
     for b, img in banked.images(sounds, where, finals={"BO"}).items():
         decb(os.path.join(card, f"VOICE{b}.BIN"), 0x5000, bytes(img))
-    open(os.path.join(card, "INSTALL.BAS"), "w", newline="\r\n").write(INSTALL)
+    open(os.path.join(card, "INSTALL.BAS"), "w", newline="\r\n").write(INSTALL.replace("{OTHER}", "VOTRAX SC-01"))
     imgs = banked.images(sounds, where, finals={"BO"})
     verify_asm(os.path.join(out, "verify.asm"), [fletcher(bytes(imgs[b])) for b in banked.BANKS])
     subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)

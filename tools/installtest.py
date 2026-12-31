@@ -8,12 +8,16 @@ the flash read back after each:
      every bank as it was
   4. the same answered Y: installed, bank 10 now the voice's
   5. a damaged VOICE file on the card: named, nothing written
-  6. (OLDCARD given) an earlier voice in banks 7-15: named as one, no
-     warning, one question, the voice written
-  7. (OLDCARD) an earlier voice, and another program's data in bank 10:
-     the warning names bank 10 alone
+  6. (--earlier DIR) an earlier version of the voice (DIR's) installed: named
+     as one, no warning, one question, the voice written
+  7. (--earlier DIR) that, and another program's data in bank 10: the
+     warning names bank 10 alone
+  8, 9. (--other DIR) the same with the other voice installed (the AL2's,
+     the Votrax's: they share banks 7-15): named as that voice
 
-  python3 tools/installtest.py CARDDIR [OLDCARD]
+  python3 tools/installtest.py CARDDIR [--earlier DIR] [--other DIR] ...
+
+The banks: the card's VOICE files' (7-15 the AL2's, 6-15 the Votrax's).
 
 Public domain (Unlicense)."""
 import os
@@ -23,7 +27,7 @@ import sys
 import tempfile
 
 VMC10 = os.environ.get("VMC10", os.path.expanduser("~/vmc10-linux"))
-BANKS = range(7, 16)
+BANKS = range(7, 16)            # (main() sets them from the card)
 
 
 def image(card, b):
@@ -55,14 +59,26 @@ def run(flash, card, steps):
     return screens, banks
 
 
+def banks_of(card):
+    return sorted(int(f[5:-4]) for f in os.listdir(card) if re.fullmatch(r"VOICE\d+\.BIN", f))
+
+
 def main():
+    global BANKS
     card = sys.argv[1]
+    priors, a = [], 2
+    while a < len(sys.argv):
+        kind = {"--earlier": "AN EARLIER VERSION", "--other": None}[sys.argv[a]]
+        priors.append((sys.argv[a + 1], kind))
+        a += 2
+    BANKS = banks_of(card)
     seed = os.path.join(VMC10, "roms", "mcx32sd_flash.bin")
     base = open(seed, "rb").read()
     imgs = {b: image(card, b) for b in BANKS}
     empty = b"\xff" * 0x2000
-    start = ['type:RUN "INSTALL"\n', "frames:900"]          # (the check: nine files loaded, nine banks read)
-    yes = ["hold:Y,6", "frames:2700"]
+    nb = len(BANKS)
+    start = ['type:RUN "INSTALL"\n', f"frames:{100 * nb}"]   # (the check: the files loaded, the banks read)
+    yes = ["hold:Y,6", f"frames:{300 * nb}"]
     no = ["hold:N,6", "frames:120"]
     bad = 0
 
@@ -75,7 +91,7 @@ def main():
 
     # 1, 2: a fresh board, then INSTALL again in the same session
     scr, banks = run(seed, card, [start, yes, ['type:RUN "INSTALL"\n', "frames:900"]])
-    expect("fresh: one question, then all nine banks written", "THE VOICE IS INSTALLED." in scr[1]
+    expect(f"fresh: one question, then all {nb} banks written", "THE VOICE IS INSTALLED." in scr[1]
            and "WARNING" not in scr[1] and all(banks[b] == imgs[b] for b in BANKS), scr[1])
     expect("again: 'already installed', nothing asked", "ALREADY INSTALLED" in scr[2]
            and "PRESS Y" not in scr[2], scr[2])
@@ -109,15 +125,20 @@ def main():
                and all(banks[b] == empty for b in BANKS), scr[0])
     finally:
         shutil.rmtree(bad_card)
-    # 6, 7: an earlier voice installed (OLDCARD's), then with another program's data in bank 10 too
-    if len(sys.argv) > 2:
-        oldc = sys.argv[2]
-        olds = {b: image(oldc, b) for b in BANKS}
-        assert any(olds[b] != imgs[b] for b in BANKS), "installtest: OLDCARD's voice is this one"
+    # 6-9: a voice INSTALL knows installed (an earlier version, or the other voice), then with another
+    # program's data in bank 10 too
+    for pdir, want in priors:
+        pb = banks_of(pdir)
+        pimg = {b: image(pdir, b) for b in pb}
+        assert any(pimg[b] != imgs.get(b) for b in pb), f"installtest: {pdir}'s voice is this one"
+        if want is None:                    # (the other voice: its INSTALL's title names it)
+            other = open(os.path.join(pdir, "INSTALL.BAS")).read().split('"')[1].replace(" VOICE INSTALLER", "")
+            want = f"THE {other} VOICE IS"
+        what = "an earlier version" if want.startswith("AN EARLIER") else f"the {other} voice"
         with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
             prev = bytearray(base)
-            for b in BANKS:
-                prev[b * 0x2000:(b + 1) * 0x2000] = olds[b]
+            for b in pb:
+                prev[b * 0x2000:(b + 1) * 0x2000] = pimg[b]
             f.write(prev)
             p6 = f.name
         with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
@@ -127,12 +148,12 @@ def main():
             p7 = f.name
         try:
             scr, banks = run(p6, card, [start, yes])
-            expect("an earlier voice: named, no warning, then installed", "AN EARLIER VERSION" in scr[0]
-                   and "WARNING" not in scr[0] + scr[1] and "THE VOICE IS INSTALLED." in scr[1]
+            expect(f"{what} installed ({os.path.basename(pdir.rstrip('/'))}): named, no warning, then installed",
+                   want in scr[0] and "WARNING" not in scr[0] + scr[1] and "THE VOICE IS INSTALLED." in scr[1]
                    and all(banks[b] == imgs[b] for b in BANKS), scr[0] + "\n--\n" + scr[1])
             scr, banks = run(p7, card, [start, yes, yes])
-            expect("an earlier voice and other data: the warning names bank 10 alone",
-                   "AN EARLIER VERSION" in scr[0] and re.search(r"WARNING! BANK\(S\) 10\s*$", scr[1], re.M)
+            expect(f"{what} and other data: the warning names bank 10 alone",
+                   want in scr[0] and re.search(r"WARNING! BANK\(S\) 10\s*$", scr[1], re.M)
                    and "THE VOICE IS INSTALLED." in scr[2] and all(banks[b] == imgs[b] for b in BANKS),
                    scr[0] + "\n--\n" + scr[1] + "\n--\n" + scr[2])
         finally:

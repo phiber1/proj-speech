@@ -219,9 +219,12 @@ al2card-test: al2card
 $(OLDSD)/VOICE7.BIN:
 	mkdir -p $(OLDSD)
 	for b in 7 8 9 10 11 12 13 14 15; do git show $(OLD_RELEASE):release/VOICE$$b.BIN > $(OLDSD)/VOICE$$b.BIN; done
+	git show $(OLD_RELEASE):release/INSTALL.BAS > $(OLDSD)/INSTALL.BAS
 
-install-test: al2card $(OLDSD)/VOICE7.BIN
-	$(NICE) python3 tools/installtest.py $(AL2SD) $(if $(filter 1.1,$(VOICE)),,$(OLDSD))
+install-test: al2card votrax $(OLDSD)/VOICE7.BIN
+	$(NICE) python3 tools/installtest.py $(AL2SD) $(if $(filter 1.1,$(VOICE)),,--earlier $(OLDSD) --other $(VXSD))
+votrax-install-test: votrax $(OLDSD)/VOICE7.BIN
+	$(NICE) python3 tools/installtest.py $(VXSD) --other $(OLDSD) --other $(AL2SD)
 
 speak-test: al2card
 	mkdir -p $(AL2OUT)/speak
@@ -326,5 +329,5 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: tnt-asm sc01-asm votrax votrax-test
+.PHONY: tnt-asm sc01-asm votrax votrax-test votrax-install-test
 .PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm docs shots release run-release

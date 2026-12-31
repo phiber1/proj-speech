@@ -189,13 +189,14 @@ def main():
     used = sum(len(c) + 1 for c in sounds.values())
     print(f"voice: {len(sounds)} sounds, {used} bytes in banks {BANKS[0]}-{BANKS[-1]} ({len(BANKS) * 8192} bytes)")
     # INSTALL and VERIFY for banks 6-15
-    inst = al2card.INSTALL.replace("SP0256-AL2 VOICE INSTALLER", "VOTRAX SC-01 VOICE INSTALLER")
+    inst = al2card.INSTALL.replace("SP0256-AL2 VOICE INSTALLER", "VOTRAX SC-01 VOICE INSTALLER").replace("{OTHER}", "SP0256-AL2")
     for a, b in (("BANKS 7-15", "BANKS 6-15"), ("FOR B=7 TO 15", "FOR B=6 TO 15"), ("IF N=9 THEN", "IF N=10 THEN"),
                  ("(BANKS 0-6 ARE NEVER TOUCHED.)", "(BANKS 0-5 ARE NEVER TOUCHED.)")):
         assert a in inst, a
         inst = inst.replace(a, b)
     open(os.path.join(card, "INSTALL.BAS"), "w", newline="\r\n").write(inst)
-    al2card.verify_asm(os.path.join(out, "verify.asm"), [al2card.fletcher(bytes(imgs[b])) for b in BANKS], first=BANKS[0], olds=[])
+    al2card.verify_asm(os.path.join(out, "verify.asm"), [al2card.fletcher(bytes(imgs[b])) for b in BANKS], first=BANKS[0],
+                       olds=[("SP0256-AL2 1.0/1.1", 2, al2card.AL2_1X), ("SP0256-AL2 2.0", 2, al2card.AL2_2_0)])
     import subprocess
     subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "verify.p"),
