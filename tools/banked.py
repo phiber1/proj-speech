@@ -51,8 +51,16 @@ CTL = sum(c for c, _ in CTL_BITS)       # (111: three idle chunks)
 # the writes between): a list ends on an entry pointing at a byte of the end
 # routine's page (ENDBYTE, in the program).
 GRID = os.environ.get("SPEECH_CTL") == "grid"
+# SPEECH_REST=1: silence is the speaker at rest (all 0s) instead of the idle pattern (a
+# third... half up): the voice's average level follows its loudness instead (each stored
+# period just above rest by its own swing), so a line starts and ends with no jump to hide
+REST = os.environ.get("SPEECH_REST") == "1"
+if REST:
+    mk.IDLE = 0
 if GRID:
     _IDLE = [(mk.IDLE >> (5 - j)) & 1 for j in range(6)]
+    if os.environ.get("SPEECH_CTL_BITS") == "mid":     # (experiment: the routine's bits the idle pattern's even at rest)
+        _IDLE = [0, 0, 0, 1, 1, 0]
     _offs = [4, 8, 12, 16, 30, 34]
     _w = [37 * k + o - 34 for k in range(1, 5) for o in _offs]
     CTL_BITS = [(t - (_w[i - 1] if i else 0), _IDLE[i % 6]) for i, t in enumerate(_w)]

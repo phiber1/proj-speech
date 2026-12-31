@@ -140,7 +140,14 @@ def cleaned(h, L, db):
 def maker(h, g):
     def make(n):
         y = al2.emph(resample(h, n))
-        return [math.tanh(v * g) if abs(v * g) > 0.5 else v * g for v in y]
+        y = [math.tanh(v * g) if abs(v * g) > 0.5 else v * g for v in y]
+        if banked.REST:                                # (its average just above rest by its own swing)
+            o = min(0.0, -1 / mk.SCALE - min(y) + float(os.environ.get("SC01_REST_MARGIN", "0.03")))
+            cls = os.environ.get("SC01_REST_CLASSES")   # (the levels allowed, e.g. "-0.6,0": the lowest that fits)
+            if cls:
+                o = min((c for c in map(float, cls.split(",")) if c >= o), default=0.0)
+            y = [v + o for v in y]
+        return y
     return make
 
 
@@ -156,6 +163,8 @@ def boosted(s):
 
 def encode(item):
     (i, v), p, g, clean = item
+    if banked.REST and not os.environ.get("SC01_REST_POLISH"):
+        mk.POLISH = ""                                 # (the polish counts harmonics, not the level: it would let it drift)
     cycles = len(p) / CHIP_FS * m.CLOCK
     mk.NBYTES = round((cycles - mk.CTL) / sum(mk.ROUT))
     h = harmonics(p)
@@ -380,7 +389,9 @@ def main():
         # (the breaths at the ends, as SPEAK plays them: the AL2's, from its card's cache: in from
         # the speaker at rest, out to it, so the line doesn't click in and out)
         ramp_ms = float(os.environ.get("SC01_RAMP", "0"))
-        if ramp_ms:
+        if banked.REST:
+            sounds["BI"], sounds["BO"] = [0] * 4, [0] * 4      # (no jump to hide: rest to rest)
+        elif ramp_ms:
             # (or encoded glides: the speaker's average level from rest (all 0s: -1 in the
             # encoder's units) to the idle pattern's (its 1s held 18 of 37 cycles: -0.027), on a
             # raised cosine, every bit chosen by the encoder with its error pushed above the
