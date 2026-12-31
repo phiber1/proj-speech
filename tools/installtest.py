@@ -7,6 +7,7 @@ the flash read back after each:
   3. another program's data in bank 10, the warning answered N: cancelled,
      every bank as it was
   4. the same answered Y: installed, bank 10 now the voice's
+  5. a damaged VOICE file on the card: named, nothing written
 
   python3 tools/installtest.py CARDDIR
 
@@ -90,6 +91,20 @@ def main():
                and all(banks[b] == imgs[b] for b in BANKS), scr[2])
     finally:
         os.unlink(path)
+    # 5: a damaged VOICE file on the card (one byte off): named, nothing written
+    import shutil
+    bad_card = tempfile.mkdtemp()
+    try:
+        for f in os.listdir(card):
+            shutil.copy(os.path.join(card, f), bad_card)
+        v = bytearray(open(os.path.join(bad_card, "VOICE11.BIN"), "rb").read())
+        v[5 + 3000] ^= 0x10
+        open(os.path.join(bad_card, "VOICE11.BIN"), "wb").write(v)
+        scr, banks = run(seed, bad_card, [start, yes])
+        expect("a damaged VOICE file: named, nothing changed", "VOICE11.BIN IS DAMAGED" in scr[0]
+               and all(banks[b] == empty for b in BANKS), scr[0])
+    finally:
+        shutil.rmtree(bad_card)
     print("the installer's screen, a fresh board:")
     run_scr, _ = run(seed, card, [start, yes])
     print("      " + run_scr[1].replace("\n", "\n      "))

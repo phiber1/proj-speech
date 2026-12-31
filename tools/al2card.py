@@ -8,7 +8,8 @@ from it (the CTS256A-AL2's allophones for them).
 CARDDIR gets:
   INSTALL.BAS          the installer (BASIC: KILL MEM, WRITE MEM, a check)
   VOICE7..VOICE15.BIN  the banks' images (each loads at $5000, 8K)
-  VERIFY.BIN           the installer's check (a bank against $5000-$6FFF)
+  VERIFY.BIN           the installer's checks (a bank against $5000-$6FFF; each
+                       VOICE file against its expected checksum)
   SAYAL2.BIN           the test player: RUNM"SAYAL2" (EXEC $0400)
   SPEAK.BIN            type a line, hear it: RUNM"SPEAK" (src/say.asm)
 
@@ -164,6 +165,7 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 60 DIM S(15):LOADM "VERIFY":N=0:O=0:O$=""
 70 FOR B=7 TO 15
 80 F$="VOICE"+MID$(STR$(B),2):LOADM F$
+85 POKE 32752,B:EXEC 32896:IF PEEK(32758)<>0 THEN 600
 90 POKE 32752,B:EXEC 32768:S(B)=2
 100 IF PEEK(32753)=0 THEN S(B)=0:N=N+1
 110 IF S(B)=2 AND PEEK(32754)=1 THEN S(B)=1
@@ -184,6 +186,7 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 280 PRINT "BANK";B;
 290 IF S(B)=0 THEN PRINT " OK (ALREADY THERE)":GOTO 360
 300 F$="VOICE"+MID$(STR$(B),2):LOADM F$
+305 POKE 32752,B:EXEC 32896:IF PEEK(32758)<>0 THEN 610
 310 KILL MEM @B
 320 WRITE MEM @B,20480,0,8192
 330 POKE 32752,B:EXEC 32768
@@ -198,12 +201,30 @@ INSTALL = '''10 CLS:PRINT "SP0256-AL2 VOICE INSTALLER"
 510 A$=INKEY$:IF A$="" THEN 510
 515 RETURN
 520 PRINT "CANCELLED. NOTHING WAS CHANGED.":END
+600 PRINT:PRINT F$;".BIN IS DAMAGED.":PRINT "COPY IT TO THE CARD AGAIN."
+605 PRINT "NOTHING WAS CHANGED.":END
+610 PRINT:PRINT F$;".BIN READ BADLY. STOPPED."
+615 PRINT "RUN INSTALL AGAIN.":END
 '''
 
 
-def verify_asm(path):
+def fletcher(data):
+    """Fletcher-16 sums of a bank's image (16-bit each, as VERIFY.BIN's CHECK adds them)"""
+    s1 = s2 = 0
+    for b in data:
+        s1 = (s1 + b) & 0xFFFF
+        s2 = (s2 + s1) & 0xFFFF
+    return s1, s2
+
+
+def verify_asm(path, sums):
     """VERIFY.BIN ($8000): bank PEEK(32752) against $5000-$6FFF: at 32753
-    0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not"""
+    0 the same, 1 not; at 32754 1 if the bank is empty (all $FF), 0 if not.
+    CHECK ($8080, EXEC 32896): the VOICE file loaded at $5000-$6FFF for bank
+    PEEK(32752) against its expected sums (built in): at 32758 0 sound, 1
+    damaged (a bad copy on the card would otherwise be written and verified
+    against itself)"""
+    table = "\n".join(f"                fdb     ${a:04X},${b:04X}" for a, b in sums)
     open(path, "w").write('''; verify.asm: made by tools/al2card.py: a flash bank against $5000-$6FFF, and empty or not
                 cpu     6801
                 org     $8000
@@ -242,7 +263,38 @@ def verify_asm(path):
                 pula
                 tap
                 rts
-''')
+                org     $8080
+check:          ldd     #0              ; (Fletcher-16 of $5000-$6FFF)
+                std     $7FF8
+                std     $7FFA
+                ldx     #$5000
+-               ldab    0,x
+                clra
+                addd    $7FF8
+                std     $7FF8
+                addd    $7FFA
+                std     $7FFA
+                inx
+                cpx     #$7000
+                bne     -
+                ldab    $7FF0           ; (its bank's expected sums: (bank - 7) x 4)
+                subb    #7
+                aslb
+                aslb
+                ldx     #sums
+                abx
+                clr     $7FF6
+                ldd     $7FF8
+                subd    0,x
+                bne     bad
+                ldd     $7FFA
+                subd    2,x
+                beq     +
+bad:            ldaa    #1
+                staa    $7FF6
++               rts
+sums:
+''' + table + "\n")
 
 
 def main():
@@ -265,7 +317,8 @@ def main():
     for b, img in banked.images(sounds, where, finals={"BO"}).items():
         decb(os.path.join(card, f"VOICE{b}.BIN"), 0x5000, bytes(img))
     open(os.path.join(card, "INSTALL.BAS"), "w", newline="\r\n").write(INSTALL)
-    verify_asm(os.path.join(out, "verify.asm"))
+    imgs = banked.images(sounds, where, finals={"BO"})
+    verify_asm(os.path.join(out, "verify.asm"), [fletcher(bytes(imgs[b])) for b in banked.BANKS])
     subprocess.run(["asl", "-q", "-L", "-U", "verify.asm"], cwd=out, check=True)
     subprocess.run([os.path.join(ROOT, "build", "p2decb"), os.path.join(out, "verify.p"),
                     os.path.join(card, "VERIFY.BIN"), "8000", "8000-80FF"], check=True, capture_output=True)
