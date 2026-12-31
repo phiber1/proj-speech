@@ -8,19 +8,20 @@
 ;
 ; Public domain (Unlicense).
 
-b_rp            rmb     2               ; (the next record)
-b_rend          rmb     2               ; (the records' end)
-b_wp            rmb     2               ; (the play list's next entry)
-b_lag           rmb     4               ; (signed, 1/16 cycles: the chip's time minus ours)
-b_here          rmb     4               ; (this period's own length)
-b_c             rmb     4               ; (a pause's)
-b_done          rmb     4
-b_t             rmb     4
-b_code          rmb     1
-b_last          rmb     1               ; (0: the list's start or an idle entry before; 1: a sound)
-b_slot          rmb     2
-b_q             rmb     2               ; (a division's quotient)
-b_cnt           rmb     1
+; (the builder's variables: free RAM below MCX BASIC's at $0200)
+b_rp            equ     $01B0
+b_rend          equ     $01B2
+b_wp            equ     $01B4
+b_lag           equ     $01B6
+b_here          equ     $01BA
+b_c             equ     $01BE
+b_done          equ     $01C2
+b_t             equ     $01C6
+b_code          equ     $01CA
+b_last          equ     $01CB
+b_slot          equ     $01CC
+b_q             equ     $01CE
+b_cnt           equ     $01D0
 
 B_FULL16        equ     (V_LONG*V_RB+V_CTL)*16          ; (a whole long idle entry, 1/16 cycles)
 B_MIN16         equ     (V_CTL+V_RB)*16

@@ -180,6 +180,29 @@ AL2ENV  := SPEECH_CTL=grid AL2_LEVEL=0.4 AL2_KNEE=none AL2_EQ=1
 AL2OUT  := build/al2card
 AL2SD   := build/sd-al2
 endif
+# VOICE=votrax: the Votrax SC-01's voice and SPEAK (tools/sc01mccard.py): the codebook (data/sc01) encoded
+# (tools/sc01card.py: the grid control routine, gain 2 with no knee, the exact pre-emphasis; Mark's
+# file 143), in banks 6-15
+VXENV   := SPEECH_CTL=grid SC01_LEVEL=0.4 SC01_KNEE=none SC01_EQ=1 SC01_LONG_IDLE=2400 SC01_RAMP_KIND=glide SC01_RAMP=10
+VXOUT   := build/votrax
+VXSD    := build/sd-votrax
+SC01ROM  = $(SC01REPO)/rtl/sc01_rom.vhd
+$(VXOUT)/periods4.txt: data/sc01/entries.txt build/sc01sim
+	mkdir -p $(VXOUT)
+	build/sc01sim -p data/sc01/entries.txt -k 4 $(SC01ROM) $@
+$(VXOUT)/onsetperiods.txt: data/sc01/onsets.txt build/sc01sim
+	mkdir -p $(VXOUT)
+	build/sc01sim -p data/sc01/onsets.txt -o $(SC01ROM) $@
+$(VXOUT)/codebook/sc01card.cache: $(VXOUT)/periods4.txt $(VXOUT)/onsetperiods.txt data/sc01/map.txt build/shape build/polish tools/sc01card.py
+	mkdir -p $(VXOUT)/codebook
+	$(VXENV) SC01_ONSETS=data/sc01/onsets.txt,$(VXOUT)/onsetperiods.txt $(NICE) python3 tools/sc01card.py build/shape \
+	    data/sc01/entries.txt $(VXOUT)/periods4.txt data/sc01/map.txt $(VXOUT)/codebook 2>/dev/null
+votrax: $(VXOUT)/codebook/sc01card.cache build/tnt/tnt.inc build/p2decb src/vsay.asm src/sc01ctl.asm src/vbuild.asm tools/sc01mccard.py tools/sc01mc.py
+	SPEECH_CTL=grid $(NICE) python3 tools/sc01mccard.py build/shape $(VXOUT)/codebook/sc01card.cache $(VXOUT) $(VXSD)
+
+votrax-test: votrax al2card build/tntref
+	SPEECH_CTL=grid $(NICE) python3 tools/vspeaktest.py $(VXOUT) $(VXSD) $(AL2SD)
+
 # the released 1.1's voice files (from its release commit): INSTALL must update them
 OLD_RELEASE := 6965e3d
 OLDSD       := build/old-1.1
@@ -303,5 +326,5 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
-.PHONY: tnt-asm sc01-asm
+.PHONY: tnt-asm sc01-asm votrax votrax-test
 .PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm docs shots release run-release

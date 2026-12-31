@@ -31,18 +31,34 @@ s_plist         equ     $A200           ; (the play list's start; the records 6 
 
 start:          clr     DEVNUM
                 jsr     CLS
-                ldx     #v_sig          ; (the voice there? its signature, bank 6's first 16 bytes)
-                stx     s_src
-                ldx     #$C000
-                stx     s_dst
+                ldx     #v_sig          ; (the voice there? its signatures: bank 6's first 16 bytes, bank 15's last)
+                ldaa    #$C0
+                ldab    #6
+                bsr     s_sig
+                bne     s_none
+                ldx     #v_esig
+                ldaa    #$DF
+                ldab    #15
+                bsr     s_sig
+                beq     s_ok
+s_none:         ldx     #m_novoice
+                jmp     puts
+; s_sig: X = 16 bytes, A = where in the window ($C0: at $C000; $DF: at $DFF0), B = the bank: Z if the same
+s_sig:          stx     s_src
+                stab    s_bank
+                clrb
+                cmpa    #$DF
+                bne     +
+                ldab    #$F0
++               std     s_dst
                 tpa
                 psha
                 sei
                 ldaa    $06
                 psha
-                ldaa    #6
+                ldaa    s_bank
                 staa    $06
-                clrb
+                clrb                    ; (B: the differences)
 -               ldx     s_src
                 ldaa    0,x
                 inx
@@ -53,16 +69,15 @@ start:          clr     DEVNUM
                 incb
 +               inx
                 stx     s_dst
-                cpx     #$C010
+                ldaa    s_dst+1         ; (16 bytes: to the next $xx0)
+                anda    #$0F
                 bne     -
                 pula
                 staa    $06
                 pula
                 tap
                 tstb
-                beq     s_ok
-                ldx     #m_novoice
-                jmp     puts
+                rts
 s_ok:           tsx                     ; (the play list's end: 256 bytes below the stack)
                 stx     s_pend
                 ldd     s_pend
@@ -162,11 +177,12 @@ m_novoice:      fcb     "THE VOTRAX VOICE ISN'T IN THE",13
                 fcb     "FLASH. INSTALL IT FIRST:",13
                 fcb     "RUN ",34,"INSTALL",34,13,0
 
-s_in:           rmb     2
-s_src:          rmb     2
-s_dst:          rmb     2
-s_pend:         rmb     2
-s_rp:           rmb     2
+s_in            equ     $01A0           ; (SPEAK's variables: free RAM past the control logic's)
+s_src           equ     $01A2
+s_dst           equ     $01A4
+s_pend          equ     $01A6
+s_rp            equ     $01A8
+s_bank          equ     $01AA
 
 #include "vconst.inc"
 #include "voice.inc"

@@ -36,6 +36,8 @@ import sc01mc                                       # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BANKS = list(range(6, 16))      # (the voice: 80 KB; bank 6 free, the guide says, as 7-15)
 SIGNATURE = b"SC01 VOICE V1\0\0\0"
+END_SIG = b"SC01 VOICE END\0\0"  # (the last bank's last 16 bytes: the AL2's INSTALL, writing 7-15, overwrites it;
+                                 #  SPEAK checks both, or it would take bank 6's signature alone for the voice)
 LONG = 2400                     # (the long idle: SC01_LONG_IDLE's)
 GLIDE_MS = 10.0
 CYC16 = 358                     # (a chip sample in 1/16 cycles)
@@ -180,6 +182,8 @@ def main():
     where = banked.pack(dict(sorted(sounds.items())))
     ram, ram_where = ram_sounds(shape, out)
     imgs = banked.images(sounds, where)
+    assert all(v == 0xFF for v in imgs[BANKS[-1]][-16:]), "sc01mccard: no room for the end signature"
+    imgs[BANKS[-1]][-16:] = END_SIG
     for b, img in imgs.items():
         al2card.decb(os.path.join(card, f"VOICE{b}.BIN"), 0x5000, bytes(img))
     used = sum(len(c) + 1 for c in sounds.values())
@@ -209,7 +213,8 @@ def main():
          f"V_CTL           equ     {mk.CTL}",
          f"v_gi            fcb     {ram_where['GI'][0]},${ram_where['GI'][1] >> 8:02X},${ram_where['GI'][1] & 255:02X}",
          f"v_go            fcb     {ram_where['GO'][0]},${ram_where['GO'][1] >> 8:02X},${ram_where['GO'][1] & 255:02X}",
-         f"V_LONGADDR      equ     ${ram_where['--L'][1]:04X}"]
+         f"V_LONGADDR      equ     ${ram_where['--L'][1]:04X}",
+         "v_esig          fcb     " + ",".join(f"${c:02X}" for c in END_SIG)]
     open(os.path.join(out, "vconst.inc"), "w").write("\n".join(L) + "\n")
     pickle.dump({"sounds": sounds, "nvar": nvar, "ons": ons, "where": where, "ram": ram, "ram_where": ram_where},
                 open(os.path.join(out, "voice.pickle"), "wb"))
