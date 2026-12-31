@@ -106,15 +106,16 @@ def curve(f, pts):
     return pts[-1][1]
 
 
-def eq_period(x, pts=None):
+def eq_period(x, pts=None, fs=None):
     """a period's target, EQ: the TV's analog de-emphasis undone exactly,
     harmonic by harmonic (its phase too), and the chain's loss (PCORR, or
     pts) made up"""
     n = len(x)
     pts = PCORR if pts is None else pts
+    fs = FS10 if fs is None else fs                 # (the period's rate: the AL2's 10 kHz unless given)
     X = [sum(v * cmath.exp(-2j * math.pi * k * i / n) for i, v in enumerate(x)) / n for k in range(n)]
     for k in range(n):
-        f = min(k, n - k) * FS10 / n
+        f = min(k, n - k) * fs / n
         g = complex(1, f / DE_HZ) * 10 ** (curve(f, pts) / 20)
         X[k] *= g if k <= n // 2 else g.conjugate()
     return [sum(X[k] * cmath.exp(2j * math.pi * k * i / n) for k in range(n)).real for i in range(n)]

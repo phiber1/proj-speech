@@ -138,10 +138,14 @@ def cleaned(h, L, db):
     return [c if 1200 <= k * f <= 2700 or k == 0 else c * 10 ** (-db / 20) for k, c in enumerate(h)]
 
 
+KNEE = os.environ.get("SC01_KNEE", "tanh")          # (tanh: the AL2's soft knee, as listen/112; none)
+EQ = os.environ.get("SC01_EQ", "0") == "1"          # (the TV's de-emphasis undone exactly, as SPEAK 2.0's AL2 voice)
+
+
 def maker(h, g):
     def make(n):
-        y = al2.emph(resample(h, n))
-        y = [math.tanh(v * g) if abs(v * g) > 0.5 else v * g for v in y]
+        y = al2.eq_period(resample(h, n), pts=[(0, 0.0)], fs=m.FS) if EQ else al2.emph(resample(h, n))
+        y = [math.tanh(v * g) if KNEE == "tanh" and abs(v * g) > 0.5 else v * g for v in y]
         if os.environ.get("SPEECH_IDLE") and not banked.REST:   # (the voice centered on the idle's level, scaled to fit)
             lv = banked.idle_level()
             y = [v * (1 + lv) + lv / mk.SCALE for v in y]
