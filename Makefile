@@ -257,6 +257,17 @@ build/tnt/m6800core.c: $(VMC10)/src/m6803.c | build
 	mkdir -p build/tnt
 	sed 's/    return a < 0x20 && !(a >= 0x04 && a <= 0x07) && a != 0x0F && a < 0x15;/    (void)a; return false;   \/* (tntref: a plain 6800 memory map, no on-chip registers) *\//' $< > $@
 	grep -q "tntref: a plain" $@
+# the Type 'n Talk's rules for the MC-10 (tools/tntmc.py: relocated, its queue and ACIA taken out),
+# checked against the ROM itself (tntref) in VMC10: make tnt-asm
+build/tnt/tnt.inc: tools/tntmc.py $(TNTDIR)/typetalk.asm | build
+	mkdir -p build/tnt
+	python3 tools/tntmc.py $(TNTDIR)/typetalk.asm $@
+build/tnt/tnttest.raw: src/tnttest.asm build/tnt/tnt.inc
+	cp src/tnttest.asm build/tnt/
+	cd build/tnt && asl -q -L -U -olist tnttest.lst tnttest.asm && p2bin -q -r '$$0400-$$1FFF' tnttest.p tnttest.raw
+tnt-asm: build/tnt/tnttest.raw build/tntref build/ctsref/ref.tsv
+	$(NICE) python3 tools/tntasm.py build/ctsref/ref.tsv build/ctsref/sref.tsv
+	$(NICE) python3 tools/tntasm.py --bench data/sc01/lines12.txt
 build/tntref: tools/tntref/tntref.c build/tnt/m6800core.c build/tnt/tnt.rom
 	gcc -O2 -Wall -I$(VMC10)/src -o $@ tools/tntref/tntref.c build/tnt/m6800core.c
 
@@ -278,4 +289,5 @@ cts-asm: build/ctstest.raw build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py build/ctsref/sref.tsv build/ctsref/ref.tsv
 	$(NICE) python3 tools/ctsasm.py --bench
 
+.PHONY: tnt-asm
 .PHONY: all vstest run word run-word phrase run-phrase voice run-voice allophones al2 banktest al2card al2card-test install-test speak-test cts-check cts-asm docs shots release run-release
