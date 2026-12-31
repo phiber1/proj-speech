@@ -14,9 +14,11 @@
 #   make al2card    the AL2 voice for the card, in flash: build/sd-al2/ (INSTALL.BAS: banks 7-15;
 #                   SAYAL2.BIN: the test sentences from flash); make al2card-test: installed and
 #                   played headless, compared (build/al2card/); SPEAK.BIN too: type a line, hear it
-#                   (src/say.asm: the CTS rules in 6803 code, then the voice from flash)
+#                   (src/say.asm: the CTS rules in 6803 code, then the voice from flash).
+#                   The 2.0 voice; VOICE=1.1 the voice of 1.0 and 1.1 (build/sd-al2-1.1/)
 #   make install-test INSTALL in VMC10 in each case: a fresh board, run again, another program's
-#                   data in a bank (answered N: nothing changed; Y: installed), the flash read back
+#                   data in a bank (answered N: nothing changed; Y: installed), a damaged file,
+#                   and 1.1's voice installed (updated; with other data too), the flash read back
 #   make speak-test SPEAK in VMC10: the voice installed, lines typed; each play list it makes
 #                   compared byte for byte with the same plan in Python, the first line's sound with
 #                   the model's, BREAK back to BASIC
@@ -165,21 +167,42 @@ build/sd-flash/BANKTEST.BIN: build/flash/banktest.p build/p2decb
 
 banktest: build/sd-flash/BANKTEST.BIN
 
+# the voice: 2.0 (the default: the grid control routine, gain 2 with no knee, the top end
+# restored; Mark's pick, 2026-12-31), or VOICE=1.1 (the voice of 1.0 and 1.1). Each has its own
+# build folders: the encoder's cache doesn't know the settings it was made with.
+VOICE ?= 2.0
+ifeq ($(VOICE),1.1)
+AL2ENV  :=
+AL2OUT  := build/al2card-1.1
+AL2SD   := build/sd-al2-1.1
+else
+AL2ENV  := SPEECH_CTL=grid AL2_LEVEL=0.4 AL2_KNEE=none AL2_EQ=1
+AL2OUT  := build/al2card
+AL2SD   := build/sd-al2
+endif
+# the released 1.1's voice files (from its release commit): INSTALL must update them
+OLD_RELEASE := 6965e3d
+OLDSD       := build/old-1.1
+
 al2card: build/al2_frames.txt build/cts256 build/sp0256 build/shape build/polish build/p2decb build/cts_rules.inc src/say.asm src/cts.asm
-	$(NICE) python3 tools/al2card.py build/shape build/al2card build/sd-al2 2>/dev/null
+	$(AL2ENV) $(NICE) python3 tools/al2card.py build/shape $(AL2OUT) $(AL2SD) 2>/dev/null
 
 al2card-test: al2card
-	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:build/sd-al2 out:build \
+	$(VMC10)/build/headless $(VMC10)/roms/MC10.BIN mcx32sd:$(VMC10)/roms/mcx32sd_flash.bin sd:$(AL2SD) out:build \
 	    frames:150 'type:RUN "INSTALL"\n' frames:900 hold:Y,6 frames:2700 \
-	    'type:RUNM"SAYAL2"\n' audio:build/al2card/vm.raw frames:1000 >/dev/null
-	$(NICE) python3 tools/vstest.py build/al2card/al2.tl build/al2card/vm.raw build/al2card
+	    'type:RUNM"SAYAL2"\n' audio:$(AL2OUT)/vm.raw frames:1000 >/dev/null
+	$(NICE) python3 tools/vstest.py $(AL2OUT)/al2.tl $(AL2OUT)/vm.raw $(AL2OUT)
 
-install-test: al2card
-	$(NICE) python3 tools/installtest.py build/sd-al2
+$(OLDSD)/VOICE7.BIN:
+	mkdir -p $(OLDSD)
+	for b in 7 8 9 10 11 12 13 14 15; do git show $(OLD_RELEASE):release/VOICE$$b.BIN > $(OLDSD)/VOICE$$b.BIN; done
+
+install-test: al2card $(OLDSD)/VOICE7.BIN
+	$(NICE) python3 tools/installtest.py $(AL2SD) $(if $(filter 1.1,$(VOICE)),,$(OLDSD))
 
 speak-test: al2card
-	mkdir -p build/al2card/speak
-	$(NICE) python3 tools/speaktest.py build/shape build/al2card build/sd-al2
+	mkdir -p $(AL2OUT)/speak
+	$(AL2ENV) $(NICE) python3 tools/speaktest.py build/shape $(AL2OUT) $(AL2SD)
 
 # docs: the one-pager (docs/onepager.html) to docs/speak.pdf with headless
 # Chromium (the pictures in docs/img come from tools/shots.py: make shots)
@@ -189,7 +212,7 @@ docs/speak.pdf: docs/onepager.html $(wildcard docs/img/*.png) | build
 	$(CHROME) --headless --disable-gpu --no-pdf-header-footer \
 	    --user-data-dir=$(abspath build/chrome) --print-to-pdf=$@ $<
 shots: al2card build/sd-flash/BANKTEST.BIN
-	$(NICE) python3 tools/shots.py build/sd-al2 build/sd-flash/BANKTEST.BIN
+	$(NICE) python3 tools/shots.py $(AL2SD) build/sd-flash/BANKTEST.BIN
 
 # release: every file the card needs, under its card name, and the one-pager,
 # in release/ (kept in the repository)
@@ -197,7 +220,7 @@ RELEASE_FILES = INSTALL.BAS VERIFY.BIN $(foreach b,7 8 9 10 11 12 13 14 15,VOICE
 release: al2card build/sd-flash/BANKTEST.BIN docs/speak.pdf
 	rm -rf release
 	mkdir -p release
-	cp $(addprefix build/sd-al2/,$(RELEASE_FILES)) release/
+	cp $(addprefix $(AL2SD)/,$(RELEASE_FILES)) release/
 	cp build/sd-flash/BANKTEST.BIN release/
 	cp docs/speak.pdf release/speak.pdf
 	cp docs/README.TXT release/
